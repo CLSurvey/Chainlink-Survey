@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.23">
+<meta name="application-name" content="ChainLink-v4.8.24">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.23</title>
+<title>ChainLink Survey v4.8.24</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.23";
+const APP_VERSION = "4.8.24";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -1683,9 +1683,9 @@ let _snapshots        = [];   // full state snapshots for robust undo
 let _redoStack        = [];   // snapshots popped by undo, replayable by redo
 let _helpContext      = null; // current screen for contextual help
 const MAX_SNAPSHOTS   = 20;   // keep last 20 undoable actions
-function _snapState(label){
+function _snapState(label,geo){
   // Deep-copy of current state (shared by undo + redo)
-  return {
+  const st={
     label: label||"action",
     points: JSON.parse(JSON.stringify(points)),
     plotConnections: JSON.parse(JSON.stringify(plotConnections)),
@@ -1697,6 +1697,19 @@ function _snapState(label){
       figures:_deedPlot.figures.map(_deedFigSerialize)
     } : null,
   };
+  // 4.8.24: steps that rescale or move the anchor and area labels (unit
+  // conversion, Rotate / Translate / Scale) carry them too. The anchor stayed
+  // converted after undoing ft→m, so imagery, GPS and KML landed 3.28× off the
+  // restored points. Only those steps: anchor changes take no snapshot of
+  // their own, and undoing an older shot must not take a newer anchor away.
+  if(geo){
+    st.geo=true;
+    st.geoAnchor=(typeof geoAnchor!=="undefined"&&geoAnchor)?JSON.parse(JSON.stringify(geoAnchor)):null;
+    st.areaLabels=(typeof _areaLabels!=="undefined"&&_areaLabels)?JSON.parse(JSON.stringify(_areaLabels)):[];
+    if(typeof footKind!=="undefined") st.footKind=footKind;
+    if(typeof _lastTHValue!=="undefined") st.lastTH=_lastTHValue;
+  }
+  return st;
 }
 function _restoreSnap(snap){
   _clearTransientMapSelections(false);
@@ -1706,6 +1719,12 @@ function _restoreSnap(snap){
   if(typeof _selPolyline!=="undefined") _selPolyline=-1;
   pointCounter=snap.pointCounter;
   if(snap.units!==undefined){ units=snap.units; prismConstant=snap.prismConstant; }
+  if(snap.geo){
+    if(typeof geoAnchor!=="undefined"){ geoAnchor=snap.geoAnchor; try{_jobZoneCache=null;}catch(e){} }
+    if(typeof _areaLabels!=="undefined") _areaLabels=snap.areaLabels||[];
+    if(snap.footKind!==undefined&&typeof footKind!=="undefined") footKind=snap.footKind;
+    if(typeof snap.lastTH==="number"&&typeof _lastTHValue!=="undefined") _lastTHValue=snap.lastTH;
+  }
   if(typeof _deedPlot!=="undefined") {
     _deedPlot = snap.deedPlot ? _mkDeed(JSON.parse(JSON.stringify(snap.deedPlot.figures)), snap.deedPlot.rot||0) : null;
     if(_deedPlot) _deedRecompute();
@@ -1787,12 +1806,12 @@ function _undoRestore(id){
 }
 document.addEventListener("visibilitychange",()=>{ if(document.hidden&&_undoPersistTimer) _undoPersistNow(); });
 window.addEventListener("pagehide",()=>{ if(_undoPersistTimer) _undoPersistNow(); });
-function _takeSnapshot(label){
+function _takeSnapshot(label,geo){
   // A picker is transient UI, not part of survey state.  End it before the
   // snapshot so undo/redo can never resurrect references to superseded points.
   _clearTransientMapSelections(false);
   // Deep-copy current state before a destructive action
-  _snapshots.push(_snapState(label));
+  _snapshots.push(_snapState(label,geo));
   if(_snapshots.length>MAX_SNAPSHOTS) _snapshots.shift();
   _redoStack=[]; // a new action invalidates the redo chain
   _updateUndoBtn();
@@ -3781,8 +3800,11 @@ function _arcFromBulge(P,Q,bulge,style){
   if(chord<1e-12||Math.abs(sweep)<1e-12)return null;
   const R=Math.abs(chord/(2*Math.sin(sweep/2)));
   const mE=(P.E+Q.E)/2, mN=(P.N+Q.N)/2;
-  // apothem (mid-chord to center); sign puts center left of travel for CCW
-  const h=Math.sqrt(Math.max(0,R*R-(chord/2)*(chord/2)))*(bulge>0?1:-1);
+  // signed apothem (mid-chord to center), + = left of travel. 4.8.24: from the
+  // sweep itself — past 180° (|bulge|>1, a cul-de-sac bulb) the center is on
+  // the far side of the chord. It was signed by the bulge alone, which turned
+  // a 270° bulb into a 90° arc on the wrong side.
+  const h=(chord/2)/Math.tan(sweep/2);
   // unit perpendicular left of chord direction (math axes x=E, y=N)
   const ux=(Q.E-P.E)/chord, uy=(Q.N-P.N)/chord;
   const cE=mE-uy*h, cN=mN+ux*h;
@@ -3830,7 +3852,7 @@ function _importDXFText(text,fname,_gateOk){
     };
 
     // Old-style POLYLINE/VERTEX/SEQEND: stitch vertices back together
-    let plVerts=null, plLayer=null, plClosed=false;
+    let plVerts=null, plLayer=null, plClosed=false, plFlip=false;
 
     ents.forEach(ent=>{
       const layer=A(ent,8)||"";
@@ -3843,12 +3865,17 @@ function _importDXFText(text,fname,_gateOk){
           addLine(Af(ent,10,0),Af(ent,20,0),Af(ent,11,0),Af(ent,21,0),style,layer);
           break;
         case "ARC": {
-          const cE=Af(ent,10,0),cN=Af(ent,20,0),R=Af(ent,40,0);
+          // 4.8.24: an arc mirrored in CAD is written with extrusion 0,0,−1 —
+          // its X and its turning sense are flipped (OCS). They were read as plain
+          // world coordinates, which put the arc on the far side of the Y axis.
+          const flip=_dxfFlipped(ent);
+          const cE=(flip?-1:1)*Af(ent,10,0),cN=Af(ent,20,0),R=Af(ent,40,0);
           if(R<=0)break;
-          const a50=Af(ent,50,0),a51=Af(ent,51,0);
-          // DXF angles: degrees CCW from +X; arc runs CCW 50→51
-          const bS=((90-a50)+360)%360, bE=((90-a51)+360)%360;
-          plotConnections.push(_buildArcConn(cE,cN,R,bS,bE,"ccw",style));
+          let a50=Af(ent,50,0),a51=Af(ent,51,0);
+          if(flip){a50=180-a50;a51=180-a51;}
+          // DXF angles: degrees CCW from +X; arc runs CCW 50→51 (CW once flipped)
+          const bS=((90-a50)%360+360)%360, bE=((90-a51)%360+360)%360;
+          plotConnections.push(_buildArcConn(cE,cN,R,bS,bE,flip?"cw":"ccw",style));
           _importPt(..._brgPtArgs(cE,cN,R,bS),0,layer);
           _importPt(..._brgPtArgs(cE,cN,R,bE),0,layer);
           nArcs++;
@@ -3863,6 +3890,7 @@ function _importDXFText(text,fname,_gateOk){
             else if(c===42&&lastV)lastV.bulge=parseFloat(v)||0;
           });
           const closed=(parseInt(A(ent,70)||"0")&1)===1;
+          if(_dxfFlipped(ent)) verts.forEach(v=>{v.E=-v.E;v.bulge=-v.bulge;}); // 4.8.24: mirrored (OCS)
           _emitPolyVerts(verts,closed,style,layer,addLine,(P,Q,b)=>{
             const arc=_arcFromBulge(P,Q,b,style);
             if(arc){plotConnections.push(arc);
@@ -3874,12 +3902,14 @@ function _importDXFText(text,fname,_gateOk){
         case "POLYLINE":
           plVerts=[]; plLayer=layer;
           plClosed=(parseInt(A(ent,70)||"0")&1)===1;
+          plFlip=_dxfFlipped(ent);
           break;
         case "VERTEX":
           if(plVerts)plVerts.push({E:Af(ent,10,0),N:Af(ent,20,0),bulge:Af(ent,42,0)});
           break;
         case "SEQEND":
           if(plVerts&&plVerts.length>1){
+            if(plFlip) plVerts.forEach(v=>{v.E=-v.E;v.bulge=-v.bulge;});
             const st=_dxfStyleFor(plLayer,null);
             _emitPolyVerts(plVerts,plClosed,st,plLayer,addLine,(P,Q,b)=>{
               const arc=_arcFromBulge(P,Q,b,st);
@@ -3909,6 +3939,11 @@ function _importDXFText(text,fname,_gateOk){
       ...(skNames.length?[{lbl:"Skipped:",val:skNames.map(k=>k+"\u00d7"+skipped[k]).join(", ")}]:[]),
     ]);
   }
+}
+// 4.8.24: extrusion direction 0,0,−1 (code 230) — the entity's OCS has X reversed
+function _dxfFlipped(ent){
+  const z=ent.attrs.find(a=>a[0]===230);
+  return !!z&&parseFloat(z[1])<0;
 }
 function _brgPtArgs(cE,cN,R,brg){
   const p=_plArcPt(cE,cN,R,brg); return [p.E,p.N];
@@ -4383,8 +4418,9 @@ function _parseCSV(text,fname){
     // ChainLink native file — parse directly, restoring Type, Flag, and raw observation data
     if(embeddedMeta){_doParseCSV(text,fname,{pt:0,n:1,e:2,z:3,desc:4,type:5,flag:6,_skipHeader:true,_native:true},embeddedMeta);return;}
     // External CSV — show column mapper
-    const firstLine=allLines.find(l=>l.trim()&&!l.startsWith("#"))||"";
-    const headers=firstLine.split(',').map(h=>h.trim());
+    // 4.8.24: quote-aware like the data rows, and an Excel byte-order mark is dropped
+    const firstLine=(allLines.find(l=>l.trim()&&!l.startsWith("#"))||"").replace(/^\uFEFF/,"");
+    const headers=_splitCSVLine(firstLine.replace(/\r$/,"")).map(h=>h.trim());
     const looksLikeHeader=isNaN(parseFloat(headers[0]));
     _showColumnMapper(headers,looksLikeHeader,colMap=>_doParseCSV(text,fname,colMap,null));
   }catch(err){alert("Load error: "+err.message)}
@@ -4402,17 +4438,30 @@ function _showColumnMapper(headers,hasHeader,cb){
         headers.map((h,i)=>`<span style='color:var(--accent)'>${i}:</span>${h}`).join(" &nbsp;");
       modal.appendChild(prev);
     }
-    // Auto-detect from headers
-    const autoMap={pt:0,n:1,e:2,z:3,desc:4};
-    if(hasHeader) headers.forEach((h,i)=>{
-      const hl=h.toLowerCase().replace(/\s/g,"");
-      if(/^(pt|point|p|id|#)/.test(hl))     autoMap.pt=i;
-      else if(/^n(orth(ing)?)?$/.test(hl))   autoMap.n=i;
-      else if(/^e(ast(ing)?)?$/.test(hl))    autoMap.e=i;
-      else if(/^(z|elev)/.test(hl))          autoMap.z=i;
-      else if(/^(desc|name|code)/.test(hl))  autoMap.desc=i;
-    });
-    Object.assign(autoMap,_csvColMap);
+    // Auto-detect from headers. 4.8.24: what the header row says wins — the
+    // remembered map (which starts as P,N,E,Z,D) was laid over the detected
+    // columns, so a P,E,N,Z,D file came in with Northing and Easting swapped.
+    // The remembered map only fills the fields the headers did not name.
+    const autoMap=Object.assign({pt:0,n:1,e:2,z:3,desc:4},_csvColMap);
+    delete autoMap._skipHeader;
+    if(hasHeader){
+      const found={};
+      headers.forEach((h,i)=>{
+        const hl=h.toLowerCase().replace(/[\s_.\-]/g,"");
+        const k=/^(pt|point|pnt|p|id|#)/.test(hl)?"pt"
+          :/^(n|north|northing|y)$/.test(hl)?"n"
+          :/^(e|east|easting|x)$/.test(hl)?"e"
+          :/^(z|elev|elevation|height)/.test(hl)?"z"
+          :/^(desc|name|code)/.test(hl)?"desc":null;
+        if(k&&found[k]===undefined) found[k]=i;
+      });
+      Object.assign(autoMap,found);
+      // a remembered column that the headers gave to another field is not reused
+      Object.keys(autoMap).forEach(k=>{
+        if(found[k]===undefined&&Object.keys(found).some(f=>found[f]===autoMap[k]))
+          autoMap[k]=k==="desc"||k==="z"?-1:autoMap[k];
+      });
+    }
     const fields=[{key:"pt",label:"Point #"},{key:"n",label:"Northing"},
                   {key:"e",label:"Easting"},{key:"z",label:"Elevation"},
                   {key:"desc",label:"Description"}];
@@ -6421,7 +6470,7 @@ function undoFromCanvas(){
   if(_snapshots.length>0){
     const snap=_snapshots.pop();
     // Save the state we're leaving so it can be redone
-    _redoStack.push(_snapState(snap.label));
+    _redoStack.push(_snapState(snap.label,snap.geo));
     if(_redoStack.length>MAX_SNAPSHOTS) _redoStack.shift();
     _restoreSnap(snap);
   } else if(undoStack.length){
@@ -6444,7 +6493,7 @@ function redoFromCanvas(){
   const snap=_redoStack.pop();
   // Save the state we're leaving so the redo itself can be undone —
   // push directly (not via _takeSnapshot) so the redo chain survives
-  _snapshots.push(_snapState(snap.label));
+  _snapshots.push(_snapState(snap.label,snap.geo));
   if(_snapshots.length>MAX_SNAPSHOTS) _snapshots.shift();
   _restoreSnap(snap);
 }
@@ -7243,7 +7292,8 @@ function _pointDetail(p){
           _takeSnapshot("Delete Pt #"+p.Point);
           points=points.filter(x=>x!==p);
           plotConnections=plotConnections.filter(c=>c.to!==p.Point&&c.from!==p.Point);
-          saveData(); plotPoints(); close(); pointListMenu();
+          if(p===currentPoint)currentPoint=null;   // 4.8.24: it stayed occupied after deletion
+          saveData(); updateStatus(); plotPoints(); close(); pointListMenu();
         });
       });
       mk("< Back to List","",()=>{close();pointListMenu();});
@@ -7493,7 +7543,7 @@ function _correctShot(pt,S){
           if(do3D && za!=null){
             const zr=za*Math.PI/180;
             pt.ZenithAngle=_toDDMMSS(za);
-            pt.SlopeDist=d/Math.sin(zr);
+            pt.SlopeDist=(d/_csf())/Math.sin(zr);   // 4.8.24: measured (ground) slope distance
             pt.IH=ihv; pt.TH=thv;
           }
           if(cascade){
@@ -7536,11 +7586,14 @@ function _correctShot(pt,S){
             if(thStr===null)return;
             const thv=parseFloat(thStr); if(isNaN(thv)){alert("Bad TH.");return;}
             const dVcur=pt.Elevation - S.Elevation - ihv + thv;
-            const zaDef=pt.ZenithAngle || _toDDMMSS(Math.atan2(curDist, dVcur)*180/Math.PI);
+            const zaDef=pt.ZenithAngle || _toDDMMSS(Math.atan2(curDist/_csf(), dVcur)*180/Math.PI);
             calculatorInput(`Corrected vertical angle VA (DDD.MMSS, 90=level) [${zaDef}]:`, zaDef, zStr=>{
               if(zStr===null)return;
-              const za=parseDMS(zStr); if(isNaN(za)||za<=0||za>=180){alert("Bad vertical angle (VA).");return;}
-              const newZ = S.Elevation + ihv - thv + d/Math.tan(za*Math.PI/180);
+              let za=parseDMS(zStr); if(isNaN(za)||za<=0||za>=360||za===180){alert("Bad vertical angle (VA).");return;}
+              if(za>180) za=360-za;   // 4.8.24: reverse-face reading, folded like every other shot form
+              // 4.8.24: the vertical comes from the GROUND horizontal distance — d is
+              // on the grid (× CSF), which scaled the elevation difference by the CSF
+              const newZ = S.Elevation + ihv - thv + (d/_csf())/Math.tan(za*Math.PI/180);
               proceed(newZ, za, ihv, thv);
             });
           });
@@ -7569,7 +7622,7 @@ function settingsMenu(){
 <p class="info">Convert every stored value — coordinates, elevations, distances, radii, HI/TH, prism constant — or just change the label and keep the numbers?</p>`;
         const mk=(t,cls,fn)=>{const b=document.createElement("button");b.className="btn "+cls;b.textContent=t;b.onclick=fn;modal.appendChild(b)};
         const doConvert=(f,fk)=>{
-          _takeSnapshot("Convert "+from+"→"+to);
+          _takeSnapshot("Convert "+from+"→"+to,true);
           _convertLinearUnits(f);
           units=to; btn.textContent=units;
           if(fk)footKind=fk;
@@ -10591,7 +10644,7 @@ function cogoRotateAlign(){
         let rot=targetAz-curAz;rot=((rot%360)+540)%360-180;
         const cosT=Math.cos(rot*Math.PI/180),sinT=Math.sin(rot*Math.PI/180);
         const px=p1.Easting,py=p1.Northing;
-        _takeSnapshot("Rotate");
+        _takeSnapshot("Rotate",true);
         const deedNums=_deedPointNumberSet();
         // 4.8.3: rotate the points in place. Copies used to replace them, so
         // the occupied station kept its old coordinates and the next shot
@@ -10642,7 +10695,7 @@ function cogoTranslate(){
   calculatorInput("Delta Northing:","0.000",dn=>{if(dn===null)return;
     calculatorInput("Delta Easting:","0.000",de=>{if(de===null)return;
       calculatorInput("Delta Elevation:","0.000",dz=>{if(dz===null)return;
-        _takeSnapshot("Translate");
+        _takeSnapshot("Translate",true);
         const dN_=parseFloat(dn)||0, dE_=parseFloat(de)||0, dZ_=parseFloat(dz)||0;
         const deedNums=_deedPointNumberSet();
         points.forEach(p=>{
@@ -10681,7 +10734,7 @@ function cogoScale(){
       if(!pivot){alert("Point #"+pn+" is not in this job.");return;}
       confirmDialog(`Scale all points by ${factor} about ${blank?"the grid origin (0, 0)":"#"+pivot.Point}?`,yes=>{
         if(!yes)return;
-        _takeSnapshot("Scale x"+factor);
+        _takeSnapshot("Scale x"+factor,true);
         const deedNums=_deedPointNumberSet();
         points.forEach(p=>{if(!deedNums.has(p.Point)){p.Easting=(p.Easting-pivot.Easting)*factor+pivot.Easting;p.Northing=(p.Northing-pivot.Northing)*factor+pivot.Northing;}});
         _scaleDeedModel(pivot.Easting,pivot.Northing,factor);
@@ -18851,10 +18904,15 @@ function _pointContextMenu(p){
     mk("✕ Delete Point","danger",()=>{
       confirmDialog(`Delete Point #${p.Point}?`,yes=>{
         if(!yes)return;
+        // 4.8.24: undoable like the point-list delete (no snapshot was taken, so
+        // Undo skipped past it and reverted the action before), the map is
+        // redrawn, and deleting the occupied station leaves nothing occupied —
+        // it silently occupied the first point, and shots came from there
+        _takeSnapshot("Delete Pt #"+p.Point);
         points=points.filter(x=>x!==p);undoStack=undoStack.filter(x=>x!==p);
         plotConnections=plotConnections.filter(c=>c.to!==p.Point&&c.from!==p.Point);
-        if(p===currentPoint)currentPoint=points[0]||null;
-        saveData();
+        if(p===currentPoint)currentPoint=null;
+        saveData(); updateStatus(); plotPoints();
       });
     });
     const can=document.createElement("button");can.className="btn";can.textContent="Close";

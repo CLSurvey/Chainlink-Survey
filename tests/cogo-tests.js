@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22 and 4.8.23 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.24 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -178,6 +178,106 @@ console.log('— 4.8.23: Edit Coords takes 0; a cancelled COGO save leaves no un
   t('bad elevation changes nothing', r.afterBad&&r.afterBad.N===5000&&r.afterBad.Z===100, r);
   t('0 / 0 / 0 is stored as typed', r.afterZero&&r.afterZero.N===0&&r.afterZero.E===0&&r.afterZero.Z===0, r);
   t('cancelled COGO save adds no undo step', r.undoAdded===0, r);
+}
+
+// shared DOM stubs for sheets driven through their buttons
+const STUBS=`const mkEl=()=>({classList:{add(){},remove(){},toggle(){}},style:{},appendChild(){},setAttribute(){},addEventListener(){}});
+  const od=document; document=new Proxy({},{get:(t,k)=>k==='createElement'?mkEl:od[k],set:()=>true});
+  let btns=[];openModal=function(fn){btns=[];fn({set innerHTML(v){btns=[];},get innerHTML(){return "";},appendChild(b){btns.push(b);},classList:{add(){}},style:{}},function(){});};
+  const click=re=>{const b=btns.find(x=>re.test(x.textContent||""));if(!b)throw new Error("no button "+re);b.onclick();};`;
+
+console.log('— 4.8.24: CSV import reads the header row —');
+{
+  const IMP=(text,first)=>`(function(){points=[];plotConnections=[];pointCounter=1;${STUBS}
+    confirmDialog=function(m,cb){cb(true);};showResult=function(){};
+    ${first?`_csvColMap={pt:0,n:2,e:1,z:3,desc:4};`:``}
+    _parseCSV(${JSON.stringify(text)},"t.csv");click(/^Import$/);
+    const p=points.find(q=>q.Point===1);return JSON.stringify(p&&{N:p.Northing,E:p.Easting,Z:p.Elevation,D:p.Description});})()`;
+  const a=boot();
+  const penz=J(a,IMP("Point,Easting,Northing,Elevation,Description\n1,500,1000,10,IP\n"));
+  t('P,E,N,Z,D header: N and E land right', penz&&penz.N===1000&&penz.E===500&&penz.Z===10&&penz.D==="IP", penz);
+  const bom=J(a,IMP("﻿Point,Easting,Northing,Elevation,Description\r\n1,500,1000,10,IP\r\n"));
+  t('Excel byte-order mark and CRLF', bom&&bom.N===1000&&bom.E===500, bom);
+  const xy=J(a,IMP("ID,X,Y,Z,Code\n1,500,1000,10,IP\n"));
+  t('X / Y headers read as Easting / Northing', xy&&xy.N===1000&&xy.E===500, xy);
+  const pnez=J(a,IMP("Point,Northing,Easting,Elevation,Description\n1,1000,500,10,IP\n",true));
+  t('a remembered P,E,N map is not forced onto a P,N,E header', pnez&&pnez.N===1000&&pnez.E===500, pnez);
+  const nohdr=J(a,IMP("1,1000,500,10,IP\n"));
+  t('no header: default P,N,E,Z,D', nohdr&&nohdr.N===1000&&nohdr.E===500, nohdr);
+}
+
+console.log('— 4.8.24: DXF arcs past 180° and mirrored (OCS) entities —');
+{
+  const a=boot();
+  const b=Math.tan(270*Math.PI/180/4);
+  const dxf=["0","SECTION","2","ENTITIES",
+    "0","LWPOLYLINE","8","BULB","90","2","70","0","10","0","20","0","42",String(b),"10","100","20","0",
+    "0","ARC","8","MIR","10","-200","20","0","30","0","40","50","50","0","51","90","210","0","220","0","230","-1",
+    "0","LWPOLYLINE","8","MIRPL","90","2","70","0","10","-300","20","0","42","1","10","-400","20","0","210","0","220","0","230","-1",
+    "0","ENDSEC","0","EOF"].join("\n");
+  const r=J(a,`(function(){points=[];plotConnections=[];pointCounter=1;showResult=function(){};
+    _importDXFText(${JSON.stringify(dxf)},"t.dxf",true);
+    const P=(c,ang)=>[+(c.centerE+c.R*Math.cos(ang)).toFixed(6),+(c.centerN+c.R*Math.sin(ang)).toFixed(6)];
+    return JSON.stringify(plotConnections.filter(c=>c.type==="arc").map(c=>({cE:c.centerE,cN:c.centerN,R:c.R,delta:c.delta,mid:P(c,(c.startAngle+c.endAngle)/2),s:P(c,c.startAngle),e:P(c,c.endAngle)})));})()`);
+  const [bulb,mir,mpl]=r;
+  t('270° bulge: center on the far side of the chord', bulb&&near(bulb.cE,50,1e-6)&&near(bulb.cN,-50,1e-6)&&near(bulb.delta,270,1e-6), bulb);
+  t('270° bulge still runs from vertex to vertex', bulb&&near(bulb.s[0],0,1e-6)&&near(bulb.e[0],100,1e-6), bulb);
+  t('mirrored ARC: X reversed (center E +200)', mir&&near(mir.cE,200,1e-6)&&near(mir.cN,0,1e-6), mir);
+  t('mirrored ARC: same end points as in CAD', mir&&near(mir.s[0],150,1e-6)&&near(mir.e[1],50,1e-6), mir);
+  t('mirrored LWPOLYLINE: semicircle from E300 to E400, X reversed (N unchanged)', mpl&&near(mpl.cE,350,1e-6)&&near(mpl.s[0],300,1e-6)&&near(mpl.mid[1],50,1e-6), mpl);
+}
+
+console.log('— 4.8.24: deleting a point from the map is undoable —');
+{
+  const a=boot();
+  const r=J(a,`(function(){points=[{Point:1,Northing:0,Easting:0,Elevation:0,Type:"Setup",Flag:""},{Point:2,Northing:10,Easting:0,Elevation:0,Type:"Shot",Flag:"",From:1}];
+    plotConnections=[{from:1,to:2,style:"solid"}];currentPoint=points[1];_snapshots=[];_redoStack=[];
+    ${STUBS} confirmDialog=function(m,cb){cb(true);};
+    _pointContextMenu(points[1]);click(/Delete Point/);
+    const gone=!points.some(p=>p.Point===2), occ=currentPoint;
+    undoFromCanvas();
+    return JSON.stringify({gone,occAfterDelete:occ,back:points.some(p=>p.Point===2),conn:plotConnections.length});})()`);
+  t('point deleted', r.gone, r);
+  t('deleting the occupied point leaves nothing occupied', r.occAfterDelete===null, r);
+  t('Undo brings the point and its line back', r.back&&r.conn===1, r);
+}
+
+console.log('— 4.8.24: undoing a unit conversion restores the anchor —');
+{
+  const a=boot();
+  const r=J(a,`(function(){units="ft";points=[{Point:1,Northing:5000,Easting:5000,Elevation:0,Type:"Shot",Flag:""}];plotConnections=[];_snapshots=[];_redoStack=[];
+    geoAnchor={lat:34,lon:-86,E:5000,N:5000,m2u:3.2808333};
+    _takeSnapshot("Convert ft→m",true);_convertLinearUnits(0.3048006096);units="m";
+    undoFromCanvas(); const und=JSON.parse(JSON.stringify(geoAnchor));
+    redoFromCanvas(); const red=JSON.parse(JSON.stringify(geoAnchor));
+    // an ordinary step must not carry the anchor: setting one after a shot survives undoing the shot
+    geoAnchor=null;_snapshots=[];_takeSnapshot("Shot Pt #2");points.push({Point:2,Northing:1,Easting:1,Elevation:0,Type:"Shot",Flag:""});
+    geoAnchor={lat:34,lon:-86,E:1,N:1,m2u:1};undoFromCanvas();
+    return JSON.stringify({und,red,kept:geoAnchor});})()`);
+  t('undo: anchor back in feet', r.und&&r.und.E===5000&&near(r.und.m2u,3.2808333,1e-9), r);
+  t('redo: anchor converted again', r.red&&near(r.red.E,1524.003048,1e-6), r);
+  t('undoing a shot keeps an anchor set after it', r.kept&&r.kept.E===1, r);
+}
+
+console.log('— 4.8.24: Correct Shot keeps the CSF off the elevation —');
+{
+  const a=boot();
+  const r=J(a,`(function(){units="ft";surveyMode="3D";combinedScaleFactor=0.9996;
+    const S={Point:1,Northing:0,Easting:0,Elevation:100,Type:"Setup",Flag:"",ih:5};
+    const za=80*Math.PI/180, sd=300, hdG=sd*Math.sin(za)*0.9996;
+    const pt={Point:2,Northing:hdG,Easting:0,Elevation:100+sd*Math.cos(za),Type:"Shot",Flag:"",From:1,ZenithAngle:"80.0000",IH:5,TH:5,SlopeDist:sd};
+    points=[S,pt];plotConnections=[];showResult=function(){};
+    bearingInput=function(l,d,cb){cb(d);};calculatorInput=function(l,d,cb){cb(d);};
+    _correctShot(pt,S);
+    const r1={Z:pt.Elevation,SD:pt.SlopeDist};
+    calculatorInput=function(l,d,cb){cb(/vertical angle/i.test(l)?"280.0000":d);};   // the same angle read on face 2
+    pt.Elevation+=5;   // knocked off, so a refused reading would leave it wrong
+    _correctShot(pt,S);
+    return JSON.stringify({r1,Z2:pt.Elevation,expZ:100+sd*Math.cos(za)});})()`);
+  // the prompts round the defaults to 0.001, hence the tolerance (4.8.23 was 0.021 off)
+  t('accepting the defaults leaves the elevation alone', near(r.r1.Z,r.expZ,1e-3), r);
+  t('slope distance stays the measured 300', near(r.r1.SD,300,1e-3), r);
+  t('a reverse-face VA (280°) is folded, not refused', near(r.Z2,r.expZ,1e-3), r);
 }
 
 const v=[...html.matchAll(/APP_VERSION = "([^"]+)"|content="ChainLink-v([^"]+)"|<title>ChainLink Survey v([^<]+)<\/title>/g)].map(m=>m[1]||m[2]||m[3]);
