@@ -9,7 +9,7 @@ const fs=require('fs'),path=require('path'),{execSync}=require('child_process');
 const {makeApp}=require('./sandbox.js');
 const scenario=require('./scenario.js');
 const VERSIONS=[["4.4.21","8686e98"],["4.5.7","a95a513"],["4.6.9","5527314"],["4.7.15","3ceb205"],["4.7.20","ef9a3b1"],
-  ["4.7.37","05ae7ba"],["4.8.5","1f74cd9"],["4.8.9","59401c1"],["4.8.13","577beb5"],["4.8.14","4a16e8d"]];
+  ["4.7.37","05ae7ba"],["4.8.5","1f74cd9"],["4.8.9","59401c1"],["4.8.13","577beb5"],["4.8.14","4a16e8d"],["4.8.21","250dc77"]];
 const extra=require('./scenarios-extra.js');
 // [kind, file suffix, versions] — kinds other than the main scenario
 const EXTRA=[["local","-local",["4.4.21","4.7.20","4.8.5","4.8.13"]],

@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.22">
+<meta name="application-name" content="ChainLink-v4.8.23">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.22</title>
+<title>ChainLink Survey v4.8.23</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.22";
+const APP_VERSION = "4.8.23";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -5065,9 +5065,13 @@ function _offsetPolyline(pl,plIdx){
     }
     if(seg.length===0){alert("Nothing to offset.");return;}
 
-    // 2. Miter consecutive offset segments at their intersection
-    for(let i=0;i<seg.length-1;i++){
-      const c1=seg[i], c2=seg[i+1];
+    // 2. Miter consecutive offset segments at their intersection.
+    // 4.8.23: a closed polyline (last vertex on the first) is mitered at its
+    // start corner too — that corner was cut off and the offset left open.
+    const _v0=pl.verts[0], _vL=pl.verts[pl.verts.length-1];
+    const closed=seg.length>=2&&_v0&&_vL&&Math.hypot(_v0.E-_vL.E,_v0.N-_vL.N)<1e-6;
+    for(let k=0;k<seg.length-(closed?0:1);k++){
+      const i=k, c1=seg[i], c2=seg[(i+1)%seg.length];
       const jx=c1.bE, jy=c1.bN; // joint corner (pre-miter offset endpoint)
       let ix=null, iy=null;
       if(c1.kind==="line"&&c2.kind==="line"){
@@ -5100,7 +5104,8 @@ function _offsetPolyline(pl,plIdx){
     const vCoord=[{E:seg[0].aE,N:seg[0].aN}];
     for(let i=0;i<seg.length;i++) vCoord.push({E:seg[i].bE,N:seg[i].bN});
     const vZ=pl.verts.map(_plVertZ); // 4.8.20: keep each vertex's elevation
-    const vNums=vCoord.map((c,k)=>ptNum(c.E,c.N,vZ[k]));
+    const vNums=vCoord.map((c,k)=>(closed&&k===vCoord.length-1)?null:ptNum(c.E,c.N,vZ[k]));
+    if(closed) vNums[vNums.length-1]=vNums[0];   // one corner point, shared by both ends
 
     const newSegs=[];
     for(let i=0;i<seg.length;i++){
@@ -7038,10 +7043,14 @@ function _pointDetail(p){
           calculatorInput("Easting ["+p.Easting.toFixed(3)+"]:",p.Easting.toFixed(3),e=>{if(e===null)return;
             calculatorInput("Elevation ["+(p.Elevation||0).toFixed(3)+"]:",(p.Elevation||0).toFixed(3),z=>{if(z===null)return;
               alphaInput("Description:",p.Description||"",desc=>{
+                // 4.8.23: 0 is a coordinate — "||" kept the old N/E when 0 was typed,
+                // and garbage in Elevation silently became 0
+                const nv=parseFloat(n), ev=parseFloat(e), zv=parseFloat(z);
+                if(!isFinite(nv)||!isFinite(ev)||!isFinite(zv)){alert("Bad number — nothing changed.");return;}
                 _takeSnapshot("Edit Pt #"+p.Point);
-                p.Northing=parseFloat(n)||p.Northing;
-                p.Easting=parseFloat(e)||p.Easting;
-                p.Elevation=parseFloat(z)||0;
+                p.Northing=nv;
+                p.Easting=ev;
+                p.Elevation=zv;
                 p.Description=desc||p.Description;
                 saveData(); plotPoints(); render();
               });
@@ -7986,7 +7995,6 @@ function cogoMenu(){
 function _saveCogoPoint(coords,fromA,fromB,defaultDesc){
   // 4.8.22: a NaN coordinate from a degenerate solve was stored as a point
   if(!coords||!isFinite(coords.Northing)||!isFinite(coords.Easting)){alert("No valid coordinates to save — check the inputs.");return;}
-  _takeSnapshot("COGO Pt");
   calculatorInput(`Point # (Next: ${pointCounter}):`,String(pointCounter),ptNumStr=>{
     if(!ptNumStr)return; const ptNum=parseInt(ptNumStr);
     if(isNaN(ptNum)||ptNum<1){alert("Bad point number.");return} // 4.8.22
@@ -7994,6 +8002,8 @@ function _saveCogoPoint(coords,fromA,fromB,defaultDesc){
     alphaInput("Description:",defaultDesc||"COGO",desc=>{
       if(desc===null)return;
       const p={Point:ptNum,Northing:coords.Northing,Easting:coords.Easting,Elevation:coords.Elevation||0,Type:"COGO",Flag:coords.Flag||"",Description:desc};
+      // 4.8.23: taken here, not before the prompts — cancelling left an empty undo step and cleared redo
+      _takeSnapshot("COGO Pt");
       points.push(p); pointCounter=Math.max(pointCounter,ptNum+1);
       _plotStylePrompt(style=>{
         if(style!=="none"){
@@ -10379,8 +10389,11 @@ function cogoDeflection(){
       if(interior>180) interior=360-interior;
       const exterior=360-interior;
 
-      // Deflection angle: signed angle from az1 to az2 (+ = right/CW, - = left/CCW)
-      let deflection=((az2-az1)+360)%360;
+      // Deflection angle: from the PROLONGATION of #A→#V to #V→#B (+ right, − left).
+      // 4.8.23: it was measured from the ray back to #A — the interior angle
+      // with a sign, so a straight line read 180° R instead of 0°.
+      const azIn=(az1+180)%360;                 // #A → #V, the line being prolonged
+      let deflection=((az2-azIn)%360+360)%360;
       if(deflection>180) deflection=deflection-360; // now -180 to +180
       const deflDir=deflection>=0?"R":"L";
 
@@ -10412,8 +10425,9 @@ function cogoDeflection(){
 
       showResult("Angle at Point",[
         {lbl:"Points:",val:"#"+pA.Point+" \u2014 #"+pV.Point+" (vertex) \u2014 #"+pB.Point},
-        {lbl:"Az #"+pA.Point+"\u2192#"+pV.Point+":",val:fmtBrg(az1)},
-        {lbl:"Az #"+pB.Point+"\u2192#"+pV.Point+":",val:fmtBrg((az2+180)%360)+" (back)"},
+        // 4.8.23: each azimuth now matches its label — #A→#V showed #V→#A
+        {lbl:"Az #"+pA.Point+"\u2192#"+pV.Point+":",val:fmtBrg(azIn)},
+        {lbl:"Az #"+pV.Point+"\u2192#"+pB.Point+":",val:fmtBrg(az2)},
         {lbl:"Interior Angle:",val:toDMS(interior)},
         {lbl:"Exterior Angle:",val:toDMS(exterior)},
         {lbl:"Deflection:",val:toDMS(Math.abs(deflection))+" "+deflDir},

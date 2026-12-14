@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22 findings:
+// cogo-tests.js — regression checks for the 4.8.22 and 4.8.23 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -120,6 +120,64 @@ console.log('— Prorate labels an excess as an excess —');
 {
   t('shortage/excess label', /shortfall<0\?"Shortage:":"Excess:"/.test(html));
   t('no unconditional "Your Loss"', !/lbl:"Your Loss:"/.test(html));
+}
+
+console.log('— 4.8.23: Angle at Point deflection is off the prolongation —');
+{
+  const DEF=(b)=>`(function(){points=[{Point:1,Easting:0,Northing:0,Elevation:0},{Point:2,Easting:0,Northing:100,Elevation:0},{Point:3,Easting:${b[0]},Northing:${b[1]},Elevation:0}];
+    let rows=null;showResult=function(t,r){rows=r;};
+    cogoDeflection();const h=window._connClickHandler;h(points[0]);h(points[1]);h(points[2]);
+    const g=k=>(rows.find(x=>x.lbl.indexOf(k)===0)||{}).val;
+    return JSON.stringify({defl:g("Deflection"),inAz:g("Az #1"),outAz:g("Az #2"),interior:g("Interior")});})()`;
+  const a=boot();
+  const st=J(a,DEF([0,200])), rt=J(a,DEF([50,150])), lf=J(a,DEF([-100,100]));
+  t('straight line: 0° deflection', /^0°00'00"/.test(st.defl), st);
+  t('NE turn off a north line: 45° R', rt.defl==="45°00'00\" R", rt);
+  t('due-west turn: 90° L', lf.defl==="90°00'00\" L", lf);
+  t('Az #1→#2 is the incoming line (north)', /^(0°00'00"|N ?0°00'00" ?E)/.test(rt.inAz), rt);
+  t('Az #2→#3 is the outgoing line', /^(45°00'00"|N ?45°00'00" ?E)/.test(rt.outAz), rt);
+  t('interior angle unchanged (135°)', rt.interior==="135°00'00\"", rt);
+}
+
+console.log('— 4.8.23: offsetting a closed polyline closes the offset —');
+{
+  const a=boot();
+  const r=J(a,`(function(){points=[];plotConnections=[];pointCounter=1;
+    _polylines=[{name:"LOT",verts:[{E:0,N:0},{E:0,N:100},{E:100,N:100},{E:100,N:0},{E:0,N:0}],segs:[{type:"line"},{type:"line"},{type:"line"},{type:"line"}]}];
+    calculatorInput=function(l,d,cb){cb("-10");}; showResult=function(){};
+    _offsetPolyline(_polylines[0],0); const o=_polylines[1];
+    return JSON.stringify({first:o.verts[0],last:o.verts[o.verts.length-1],n:points.length,conns:plotConnections.map(c=>[c.from,c.to])});})()`);
+  t('start corner mitered to (−10, −10)', near(r.first.E,-10,1e-9)&&near(r.first.N,-10,1e-9), r);
+  t('offset ring closes on itself', near(r.last.E,r.first.E,1e-9)&&near(r.last.N,r.first.N,1e-9), r);
+  t('one point per corner (4), last line ends on the first point', r.n===4&&r.conns[3][1]===r.conns[0][0], r);
+  const open=J(a,`(function(){points=[];plotConnections=[];pointCounter=1;
+    _polylines=[{name:"L",verts:[{E:0,N:0},{E:0,N:100},{E:100,N:100}],segs:[{type:"line"},{type:"line"}]}];
+    calculatorInput=function(l,d,cb){cb("10");}; showResult=function(){};
+    _offsetPolyline(_polylines[0],0); return JSON.stringify(_polylines[1].verts);})()`);
+  t('an open polyline still has free ends', near(open[0].E,10,1e-9)&&near(open[0].N,0,1e-9)&&near(open[2].N,90,1e-9), open);
+}
+
+console.log('— 4.8.23: Edit Coords takes 0; a cancelled COGO save leaves no undo step —');
+{
+  const a=boot();
+  const r=J(a,`(function(){points=[{Point:7,Northing:5000,Easting:5000,Elevation:100,Type:"Shot",Flag:"",Description:"X"}];plotConnections=[];
+    const ans=["0","0","abc"];let i=0;calculatorInput=function(l,d,cb){cb(ans[i++]);};alphaInput=function(l,d,cb){cb("X");};
+    const mkEl=()=>({classList:{add(){},remove(){}},style:{},appendChild(){},setAttribute(){}});
+    const od=document; document=new Proxy({},{get:(t,k)=>k==='createElement'?mkEl:od[k],set:()=>true});
+    let btns=[];openModal=function(fn){btns=[];fn({set innerHTML(v){btns=[];},get innerHTML(){return "";},appendChild(b){btns.push(b);},classList:{add(){}},style:{}},function(){});};
+    const p=points[0];
+    _pointDetail(p);btns.find(x=>/Edit Coords/.test(x.textContent)).onclick();
+    const afterBad={N:p.Northing,E:p.Easting,Z:p.Elevation};
+    ans.splice(0,3,"0","0","0");i=0;
+    _pointDetail(p);btns.find(x=>/Edit Coords/.test(x.textContent)).onclick();
+    const afterZero={N:p.Northing,E:p.Easting,Z:p.Elevation};
+    const s0=_snapshots.length;
+    calculatorInput=function(l,d,cb){cb(null);};
+    _saveCogoPoint({Northing:1,Easting:1,Elevation:0},null,null,"T");
+    return JSON.stringify({afterBad,afterZero,undoAdded:_snapshots.length-s0});})()`);
+  t('bad elevation changes nothing', r.afterBad&&r.afterBad.N===5000&&r.afterBad.Z===100, r);
+  t('0 / 0 / 0 is stored as typed', r.afterZero&&r.afterZero.N===0&&r.afterZero.E===0&&r.afterZero.Z===0, r);
+  t('cancelled COGO save adds no undo step', r.undoAdded===0, r);
 }
 
 const v=[...html.matchAll(/APP_VERSION = "([^"]+)"|content="ChainLink-v([^"]+)"|<title>ChainLink Survey v([^<]+)<\/title>/g)].map(m=>m[1]||m[2]||m[3]);
