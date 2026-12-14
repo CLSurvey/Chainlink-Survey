@@ -1,0 +1,129 @@
+// cogo-tests.js — regression checks for the 4.8.22 findings:
+// dashed boundary lines read as arcs in COGO Area, spiral samples left in the
+// old units, the grid CSF scaling elevation differences, the zenith angle
+// saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
+// as points, and the prorate shortage/excess labels.
+// Runs the whole app in the compat sandbox (no browser).
+//   node tests/cogo-tests.js [path/to/index.html]
+'use strict';
+const fs=require('fs'), path=require('path');
+const {makeApp}=require('./compat/sandbox.js');
+const APP=process.argv[2]||path.join(__dirname,'..','index.html');
+const html=fs.readFileSync(APP,'utf8');
+let pass=0,fail=0;
+const t=(name,ok,info)=>{console.log((ok?'ok   ':'FAIL ')+name+(ok||info===undefined?'':'  → '+JSON.stringify(info)));ok?pass++:fail++;};
+const boot=()=>{const a=makeApp(html,{});if(a.loadError)throw a.loadError;a.run('loadData()');return a;};
+const sr=(a,code)=>{try{return a.run(code);}catch(e){return 'ERR '+e.message;}};
+const J=(a,code)=>{const r=sr(a,code);try{return JSON.parse(r);}catch(e){return r;}};
+const near=(x,y,tol)=>typeof x==='number'&&Math.abs(x-y)<=tol;
+
+console.log('— COGO Area: dashed boundary lines stay straight —');
+{
+  const RECT=style3=>`(function(){points=[
+    {Point:1,Northing:5000,Easting:5000,Elevation:0,Type:"Shot",Flag:""},
+    {Point:2,Northing:5200,Easting:5000,Elevation:0,Type:"Shot",Flag:""},
+    {Point:3,Northing:5200,Easting:5100,Elevation:0,Type:"Shot",Flag:""},
+    {Point:4,Northing:5000,Easting:5100,Elevation:0,Type:"Shot",Flag:""}];
+    plotConnections=[{from:1,to:2,style:"dashed"},{from:2,to:3,style:"dashed"},{from:3,to:4,style:"${style3}"},{from:4,to:1,style:"solid"}];
+    const P=n=>points.find(p=>p.Point===n);return JSON.stringify(_computePolyArea([P(1),P(2),P(3),P(4)],[]));})()`;
+  const a=boot();
+  const r2=J(a,RECT('solid')), r3=J(a,RECT('dashed'));
+  t('two dashed sides: 20,000 sq ft, no arc', near(r2.area,20000,1e-6)&&!r2.arcUsed, r2);
+  t('three dashed sides: 20,000 sq ft, no arc', near(r3.area,20000,1e-6)&&!r3.arcUsed, r3);
+
+  // Half of a circle R=100 from Generate Arc Points, closed by a solid chord
+  const HALF=(tagged,type,prefix)=>`(function(){points=[];plotConnections=[];
+    const n=8;for(let i=0;i<=n;i++){const ang=Math.PI*i/n;
+      points.push({Point:10+i,Easting:5000+100*Math.cos(ang),Northing:5000-100*Math.sin(ang),Elevation:0,
+        Type:"${type}",Flag:"",Description:"${prefix}"+(i===0?"_START":i===n?"_END":"_"+i)});}
+    for(let i=0;i<n;i++)plotConnections.push(Object.assign({from:10+i,to:11+i,style:"dashed"},${tagged}?{gen:"arcpts"}:{}));
+    plotConnections.push({from:10+n,to:10,style:"solid"});
+    return JSON.stringify(_computePolyArea(points.slice(),[]));})()`;
+  const half=Math.PI*100*100/2;
+  const g=J(a,HALF(true,'COGO','ARC'));
+  t('generated arc points still integrate as the arc', near(g.area,half,0.01)&&g.arcUsed, g);
+  const l=J(a,HALF(false,'COGO','ARC'));
+  t('arc points saved before 4.8.22 (untagged) still integrate as the arc', near(l.area,half,0.01)&&l.arcUsed, l);
+  const s=J(a,HALF(false,'Shot','FENCE'));
+  t('the same shape as plain dashed shots is chords', !s.arcUsed&&s.area<half-100, s);
+  t('Generate Arc Points tags its lines', /style:"dashed",gen:"arcpts"\}/.test(html));
+}
+
+console.log('— Unit conversion carries the spiral samples —');
+{
+  const a=boot();
+  const r=J(a,`(function(){points=[{Point:1,Northing:5000,Easting:5000,Elevation:0,Type:"Shot",Flag:""}];plotConnections=[];
+    const sp=_spiralSolve(5000,5000,45,200,600,"R","in");_storeSpiralConnection(points[0],sp,true);
+    _convertLinearUnits(0.3048006096);const c=plotConnections[0],s=c.samples,z=s[s.length-1];
+    return JSON.stringify({startE:c.startE,s0E:s[0].E,endE:c.endE,endN:c.endN,zE:z.E,zN:z.N,L:c.L,zs:z.s});})()`);
+  t('first sample sits on the converted start', near(r.s0E,r.startE,1e-9), r);
+  t('last sample sits on the converted end', near(r.zE,r.endE,1e-9)&&near(r.zN,r.endN,1e-9), r);
+  t('sample stations converted with L', near(r.zs,r.L,1e-9), r);
+}
+
+console.log('— Grid CSF scales the horizontal, not the elevation —');
+{
+  const SHOT=csf=>`(function(){units="ft";surveyMode="3D";distMode="SD";hzMode="az";bearingMode="az";prismConstant=0;_ppmEnabled=false;combinedScaleFactor=${csf};
+    points=[{Point:1,Northing:5000,Easting:5000,Elevation:100,Type:"Setup",Flag:"",ih:5}];pointCounter=2;plotConnections=[];currentPoint=points[0];
+    showResult=function(){};takeShot=function(){};
+    _processShot({pt:"2",az:"45.0000",dist:"300",va:"80.0000",ih:"5",th:"5",desc:"T",line:"none",offLat:"0",offVert:"0"},true,5,points[0]);
+    const p=points.find(q=>q.Point===2);return JSON.stringify({Z:p.Elevation,HD:p.HorizDist,SD:p.SlopeDist});})()`;
+  const a=boot();
+  const one=J(a,SHOT(1)), g=J(a,SHOT(0.9996));
+  const expZ=100+300*Math.cos(80*Math.PI/180), expHD=300*Math.sin(80*Math.PI/180);
+  t('CSF 1: elevation from SD·cos(ZA)', near(one.Z,expZ,1e-9), one);
+  t('CSF 0.9996: same elevation', near(g.Z,expZ,1e-9), g);
+  t('CSF 0.9996: HD on the grid', near(g.HD,expHD*0.9996,1e-9), g);
+  t('CSF 0.9996: slope distance kept as measured', near(g.SD,300,1e-9), g);
+}
+
+console.log('— Re-enter Raw Reading keeps the zenith angle in DDD.MMSS —');
+{
+  const a=boot();
+  const r=J(a,`(function(){units="ft";surveyMode="3D";
+    const za=92.5,sd=300;
+    points=[{Point:1,Northing:5000,Easting:5000,Elevation:100,Type:"Setup",Flag:"",ih:5},
+      {Point:2,Northing:5000,Easting:5000+sd*Math.sin(za*Math.PI/180),Elevation:100+5+sd*Math.cos(za*Math.PI/180)-5,
+       Type:"Shot",Flag:"",From:1,InstReading:"90.0000",RawAz:"90°00'00\\"",TrueAz:"90°00'00\\"",
+       HorizDist:sd*Math.sin(za*Math.PI/180),SlopeDist:sd,ZenithAngle:"92.3000",IH:5,TH:5}];
+    plotConnections=[];
+    const p=points[1], z0=p.Elevation;
+    // accept every prompt's default, as a crew member re-checking the reading would
+    calculatorInput=function(lbl,def,cb){cb(def);};
+    showResult=function(){};
+    const mkEl=()=>({classList:{add(){},remove(){}},style:{},appendChild(){},setAttribute(){}});
+    const od=document; document=new Proxy({},{get:(t,k)=>k==='createElement'?mkEl:od[k],set:()=>true});
+    let btns=[];
+    openModal=function(fn){btns=[];fn({set innerHTML(v){btns=[];},get innerHTML(){return "";},appendChild(b){btns.push(b);},classList:{add(){}},style:{}},function(){});};
+    const reenter=()=>{_pointDetail(p);const b=btns.find(x=>/Re-enter Raw Reading/.test(x.textContent||""));b.onclick();};
+    reenter(); const za1=p.ZenithAngle, z1=p.Elevation;
+    reenter(); const za2=p.ZenithAngle, z2=p.Elevation;
+    return JSON.stringify({z0,z1,z2,za1,za2,zaParsed:parseDMS(za2)});})()`);
+  t('zenith angle saved as typed', r.za1==='92.3000'&&r.za2==='92.3000', r);
+  t('it still reads as 92°30\'', near(r.zaParsed,92.5,1e-9), r);
+  t('re-entering twice leaves the elevation alone', near(r.z1,r.z0,1e-9)&&near(r.z2,r.z0,1e-9), r);
+}
+
+console.log('— Degenerate intersections are not saved as NaN points —');
+{
+  const a=boot();
+  const r=J(a,`(function(){points=[{Point:1,Northing:5000,Easting:5000,Elevation:0,Type:"Shot",Flag:""}];pointCounter=2;
+    let asked=0;calculatorInput=function(){asked++;};
+    _saveCogoPoint({Northing:NaN,Easting:5000,Elevation:0},1,null,"INT");
+    return JSON.stringify({asked,n:points.length});})()`);
+  t('_saveCogoPoint refuses NaN coordinates', r.asked===0&&r.n===1, r);
+  t('Arc–Line guards a zero-length line', /if\(a<1e-12\)return alert\("Line From and To are the same point/.test(html));
+  t('Arc–Arc guards concentric circles', /if\(d<1e-9\)return alert\("Both circles have the same center/.test(html));
+}
+
+console.log('— Prorate labels an excess as an excess —');
+{
+  t('shortage/excess label', /shortfall<0\?"Shortage:":"Excess:"/.test(html));
+  t('no unconditional "Your Loss"', !/lbl:"Your Loss:"/.test(html));
+}
+
+const v=[...html.matchAll(/APP_VERSION = "([^"]+)"|content="ChainLink-v([^"]+)"|<title>ChainLink Survey v([^<]+)<\/title>/g)].map(m=>m[1]||m[2]||m[3]);
+t('all three version sites agree', v.length===3&&v.every(x=>x===v[0]), v);
+
+console.log('\n'+pass+' passed, '+fail+' failed');
+process.exit(fail?1:0);

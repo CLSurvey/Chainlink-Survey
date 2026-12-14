@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.21">
+<meta name="application-name" content="ChainLink-v4.8.22">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.21</title>
+<title>ChainLink Survey v4.8.22</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.21";
+const APP_VERSION = "4.8.22";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -1826,7 +1826,10 @@ function _convertLinearUnits(f){
   // 4.7.25: these were left in the old units and drifted off the points
   plotConnections.forEach(c=>{
     if(c.type==="spiral"){
-      ["startE","startN","L","R"].forEach(k=>{if(typeof c[k]==="number")c[k]*=f;});
+      // 4.8.22: end point, chord and the drawn samples too — the map and the
+      // DXF/KML exports draw from samples, which stayed in the old units
+      ["startE","startN","L","R","endE","endN","chord"].forEach(k=>{if(typeof c[k]==="number")c[k]*=f;});
+      (c.samples||[]).forEach(q=>{q.E*=f;q.N*=f;if(typeof q.s==="number")q.s*=f;});
     }
   });
   if(typeof _deedPlot!=="undefined"&&_deedPlot){
@@ -2802,12 +2805,12 @@ function computeShot2D(occ,bearing,hd){
   const r=bearing*Math.PI/180;
   return{E:occ.Easting+hd*Math.sin(r),N:occ.Northing+hd*Math.cos(r),Z:occ.Elevation||0,hd};
 }
-function computeShot3D(occ,bearing,sd,za,ih,th){
+function computeShot3D(occ,bearing,sd,za,ih,th,hScale){
   // za = ZENITH ANGLE (what total stations output): 90=level, <90=up, >90=down
   // Convert to elevation angle: ea = 90 - za
   // HD = SD × sin(ZA),  ΔZ = SD × cos(ZA)   [standard trig levelling]
   const zaRad = za * Math.PI / 180;
-  const hd = sd * Math.sin(zaRad);   // HD = SD × sin(ZA)
+  const hd = sd * Math.sin(zaRad) * (hScale||1);   // HD = SD × sin(ZA), × CSF onto the grid (4.8.22)
   const r  = bearing * Math.PI / 180;
   const E  = occ.Easting  + hd * Math.sin(r);
   const N  = occ.Northing + hd * Math.cos(r);
@@ -5158,12 +5161,17 @@ function _computePPM(T_C, P_hPa){
 }
 
 function _applyPPM(dist){
-  let d=dist;
-  if(_ppmEnabled && _ppmValue!==0) d*=(1 + _ppmValue / 1e6);
-  // Grid/ground combined scale factor — ground measurement → grid distance
-  if(combinedScaleFactor && combinedScaleFactor!==1) d*=combinedScaleFactor;
-  return d;
+  // Grid/ground combined scale factor — ground measurement → grid distance.
+  // Horizontal distances only: slope distances go through _applyAtm and the
+  // CSF is put on the horizontal component (computeShot3D's hScale).
+  return _applyAtm(dist)*_csf();
 }
+// 4.8.22: atmospheric PPM alone. The CSF used to be applied to slope
+// distances too, so every 3D elevation difference was scaled by it.
+function _applyAtm(dist){
+  return (_ppmEnabled && _ppmValue!==0) ? dist*(1 + _ppmValue / 1e6) : dist;
+}
+function _csf(){ return (combinedScaleFactor>0 && combinedScaleFactor!==1) ? combinedScaleFactor : 1; }
 
 function atmosphericSetup(onDone){
   openModal((modal,close)=>{
@@ -6007,7 +6015,8 @@ function _processShot(fields, is3D, ih, occ){
   if(isNaN(distVal)||distVal<=0){alert("Bad distance.");takeShot();return}
   // Apply prism constant to raw measurement
   distVal += prismConstant;
-  distVal = _applyPPM(distVal); // atmospheric PPM correction
+  // 4.8.22: atmospheric PPM here; the grid CSF goes on the horizontal part only
+  distVal = is3D ? _applyAtm(distVal) : _applyPPM(distVal);
 
   let E,N,Z,hd;
   if(is3D){
@@ -6024,10 +6033,10 @@ function _processShot(fields, is3D, ih, occ){
       // HD = SD × sin(ZA) → SD = HD / sin(ZA)
       const zaRad=za*Math.PI/180;
       const sd=Math.abs(Math.sin(zaRad))>0.0001 ? distVal/Math.sin(zaRad) : distVal;
-      ({E,N,Z,hd} = computeShot3D(occ,trueAz,sd,za,ihUsed,th));
+      ({E,N,Z,hd} = computeShot3D(occ,trueAz,sd,za,ihUsed,th,_csf()));
       fields._sdDerived=sd; // store for raw record
     } else {
-      ({E,N,Z,hd} = computeShot3D(occ,trueAz,distVal,za,ihUsed,th));
+      ({E,N,Z,hd} = computeShot3D(occ,trueAz,distVal,za,ihUsed,th,_csf()));
     }
   } else {
     ({E,N,Z,hd} = computeShot2D(occ,trueAz,distVal));
@@ -6149,8 +6158,9 @@ function _twoFaceParse(fields,is3D,occ){
   const az=((azRaw%360)+360)%360;
   let dist=parseFloat(fields.dist);
   if(isNaN(dist)||dist<=0) return null;
-  dist=_applyPPM(dist+prismConstant);          // same corrections as a normal shot
-  if(!is3D) return {az, hd:dist, ar};
+  // same corrections as a normal shot; the CSF on the horizontal part only (4.8.22)
+  if(!is3D) return {az, hd:_applyPPM(dist+prismConstant), ar};
+  dist=_applyAtm(dist+prismConstant);
   const va=parseDMS(fields.va);
   // Face 2 (reverse) zeniths read 180–360 — they are valid, not errors (4.7.25)
   if(isNaN(va)||va<0||va>=360) return null;
@@ -6214,7 +6224,7 @@ function _twoFaceReduce(occ,is3D,f1,f2){
     const oneEach=(f1.va>180)!==(f2.va>180);
     const indexErr=oneEach?(f1.va+f2.va-360)/2:null;  // vertical index error
     const ih=occ.ih||0, th=f1.th||0;
-    const {E,N,Z,hd}=computeShot3D(occ,avgAz,avgSD,avgVA,ih,th);
+    const {E,N,Z,hd}=computeShot3D(occ,avgAz,avgSD,avgVA,ih,th,_csf());
     _showTwoFaceResult(avgAz,avgSD,avgVA,hd,collimErr,indexErr,E,N,Z,occ,true);
   }
 }
@@ -6508,8 +6518,8 @@ function _stakeMeasureRod(target,label,th){
       if(!sdStr)return;
       let sd=parseFloat(sdStr);
       if(isNaN(sd)||sd<=0){alert("Bad distance.");return}
-      sd=_applyPPM(sd+prismConstant);
-      const zr=za*Math.PI/180, hd=sd*Math.sin(zr);
+      sd=_applyAtm(sd+prismConstant);   // 4.8.22: CSF on the horizontal only
+      const zr=za*Math.PI/180, hd=sd*Math.sin(zr)*_csf();
       const groundZ=occ.Elevation+(occ.ih||0)+sd*Math.cos(zr)-th;
       const cf=groundZ-target.Elevation;
       const desHD=dist2D(occ,target);
@@ -7071,7 +7081,7 @@ function _pointDetail(p){
                         calculatorInput("Target Height (TH) [was "+oldTH+"]:",oldTH,newTH=>{
                           if(!newTH)return;
                           cb({sd:parseFloat(newSD)||hd,
-                              za:parseDMS(newZA),
+                              za:parseDMS(newZA), zaStr:String(newZA).trim(),
                               ih:parseFloat(newIH)||0,
                               th:parseFloat(newTH)||0});
                         });
@@ -7140,7 +7150,9 @@ function _pointDetail(p){
                 p.Elevation=newZ;
                 if(d3){
                   p.SlopeDist=d3.sd;
-                  p.ZenithAngle=String(d3.za);
+                  // 4.8.22: kept as typed (DDD.MMSS). It was stored as decimal
+                  // degrees — "92.5" — which every reader parses as 92°50'.
+                  p.ZenithAngle=d3.zaStr||_toDDMMSS(d3.za);
                   p.IH=d3.ih;
                   p.TH=d3.th;
                 }
@@ -7972,9 +7984,12 @@ function cogoMenu(){
 }
 
 function _saveCogoPoint(coords,fromA,fromB,defaultDesc){
+  // 4.8.22: a NaN coordinate from a degenerate solve was stored as a point
+  if(!coords||!isFinite(coords.Northing)||!isFinite(coords.Easting)){alert("No valid coordinates to save — check the inputs.");return;}
   _takeSnapshot("COGO Pt");
   calculatorInput(`Point # (Next: ${pointCounter}):`,String(pointCounter),ptNumStr=>{
     if(!ptNumStr)return; const ptNum=parseInt(ptNumStr);
+    if(isNaN(ptNum)||ptNum<1){alert("Bad point number.");return} // 4.8.22
     if(_ptExists(ptNum)){alert(`#${ptNum} exists.`);return}
     alphaInput("Description:",defaultDesc||"COGO",desc=>{
       if(desc===null)return;
@@ -8341,6 +8356,7 @@ function intArcLine(){
           const fx=pa.Easting -cpt.Easting;
           const fy=pa.Northing-cpt.Northing;
           const a=dx*dx+dy*dy;
+          if(a<1e-12)return alert("Line From and To are the same point — pick two different points."); // 4.8.22: was NaN
           const b=2*(fx*dx+fy*dy);
           const c=fx*fx+fy*fy-R*R;
           const disc=b*b-4*a*c;
@@ -8402,6 +8418,7 @@ function intArcArc(){
           const r2=parseFloat(r2s);if(isNaN(r2)||r2<=0)return alert("Bad radius");
           const dx=p2.Easting-p1.Easting,dy=p2.Northing-p1.Northing;
           const d=Math.hypot(dx,dy);
+          if(d<1e-9)return alert("Both circles have the same center — pick two different center points."); // 4.8.22: was NaN
           if(d>r1+r2||d<Math.abs(r1-r2)){
             return alert(d>r1+r2?"Circles are too far apart — no intersection.":"One circle is inside the other — no intersection.");
           }
@@ -8623,6 +8640,17 @@ function _resolvePolyEdges(poly,explicitCurves){
 // generated arc points. All contributions go into one signed accumulator S
 // (∮ x dy − y dx), so convex/concave arcs and CW/CCW traversal all resolve
 // correctly; area = |S|/2 at the end.
+/* 4.8.22: a connection made by Generate Arc Points. New ones carry
+   gen:"arcpts"; ones saved before 4.8.22 are known by their two COGO
+   points named <prefix>_START / _1 / … / _END. */
+function _isArcPtsConn(c){
+  if(!c)return false;
+  if(c.gen==="arcpts")return true;
+  if(c.gen!==undefined)return false;
+  const tag=n=>{const p=points.find(q=>q.Point===n);
+    return !!p&&p.Type==="COGO"&&/_(START|END|\d+)$/.test(String(p.Description||""));};
+  return tag(c.from)&&tag(c.to);
+}
 function _computePolyArea(poly,explicitCurves){
   const n=poly.length;
   let S=0, perim=0, arcUsed=false, spiralUsed=false;
@@ -8634,8 +8662,11 @@ function _computePolyArea(poly,explicitCurves){
   //    Fit a circumcircle to the run and verify every run point lies on it
   //    before treating the edges as arc edges — straight dashed lines pass
   //    through untouched.
+  // 4.8.22: only Generate Arc Points runs. Any dashed line used to count, so
+  // two dashed boundary sides (shot-form Dash, DXF HIDDEN layer) were fitted
+  // as an arc — three points always lie on a circle — and the area grew.
   function findDashed(a,b){
-    return plotConnections.find(c=>c.style==="dashed"&&!c.type&&
+    return plotConnections.find(c=>c.style==="dashed"&&!c.type&&_isArcPtsConn(c)&&
       ((c.from===a&&c.to===b)||(c.from===b&&c.to===a)));
   }
   let i=0, scanned=0;
@@ -9747,6 +9778,7 @@ function cogoProrate(fromPt, toPt){
 
   getPoints((pa,pb)=>{
     const measuredTotal=dist2D(pa,pb);
+    if(!(measuredTotal>1e-9))return alert("The two found corners are the same point — pick two different corners."); // 4.8.22
     const az=azimuth(pa,pb);
     calculatorInput(
       `Record total dist FROM #${pa.Point} TO #${pb.Point} (deed/plat):`,
@@ -9777,11 +9809,12 @@ function cogoProrate(fromPt, toPt){
         showResult("⚖ Prorated Corner",[
           {lbl:"Measured Total:",  val:measuredTotal.toFixed(4)+" "+units},
           {lbl:"Record Total:",    val:recTotal.toFixed(4)+" "+units},
-          {lbl:"Shortage:",        val:Math.abs(shortfall).toFixed(4)+" "+units+(shortfall<0?" (short)":" (over)")},
+          // 4.8.22: labelled shortage OR excess — an excess was shown as "Shortage … (over)" and "Your Loss"
+          {lbl:shortfall<0?"Shortage:":"Excess:", val:Math.abs(shortfall).toFixed(4)+" "+units},
           {lbl:"Prorate Ratio:",   val:ratio.toFixed(6)},
           {lbl:"Record Dist:",     val:recDist.toFixed(4)+" "+units},
           {lbl:"Prorated Dist:",   val:proratedD.toFixed(4)+" "+units},
-          {lbl:"Your Loss:",       val:Math.abs(yourShare).toFixed(4)+" "+units},
+          {lbl:yourShare>0?"Share of shortage:":"Share of excess:", val:Math.abs(yourShare).toFixed(4)+" "+units},
           {lbl:"N:",               val:N.toFixed(4)},
           {lbl:"E:",               val:E.toFixed(4)},
         ],[
@@ -10291,7 +10324,8 @@ function _generateArcPoints(center,R,startBrg,endBrg,dir,interval){
       pointCounter=nextPt;
       // Connect them with dashed arc line
       for(let i=0;i<newPts.length-1;i++){
-        plotConnections.push({from:newPts[i].Point,to:newPts[i+1].Point,style:"dashed"});
+        // 4.8.22: tagged, so COGO Area treats only these dashed runs as a curve
+        plotConnections.push({from:newPts[i].Point,to:newPts[i+1].Point,style:"dashed",gen:"arcpts"});
       }
       saveData();
       showResult("✓ Arc Generated",[
