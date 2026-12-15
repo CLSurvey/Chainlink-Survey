@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.25">
+<meta name="application-name" content="ChainLink-v4.8.26">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.25</title>
+<title>ChainLink Survey v4.8.26</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.25";
+const APP_VERSION = "4.8.26";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -1861,6 +1861,7 @@ function _convertLinearUnits(f){
   }
   if(typeof _areaLabels!=="undefined"&&_areaLabels){
     _areaLabels.forEach(l=>{l.E*=f;l.N*=f;l.u=(f<1?"m":"ft");});
+    if(typeof _areaSigsXform==="function")_areaSigsXform(q=>({E:q.E*f,N:q.N*f}),0,f);   // 4.8.26
   }
   if(typeof geoAnchor!=="undefined"&&geoAnchor){
     geoAnchor.E*=f; geoAnchor.N*=f;
@@ -8978,6 +8979,26 @@ function _spiralEdgeIntegral(c,sA,sB){
   for(let i=0;i<path.length-1;i++)S+=path[i].E*path[i+1].N-path[i+1].E*path[i].N;
   return {S,length:Math.abs(sB-sA),path};
 }
+/* 4.8.26: an area label finds its curved edges again by these signatures,
+   matched to the drawn arcs within 0.01. Rotate / Translate / Scale, the job
+   move and unit conversion moved the arcs but not the signatures, so after any
+   of them the label lost its curves and showed the chord area — a lot with a
+   quarter-circle side went from 0.1803 to 0.1148 ac. f maps {E,N}; rot is
+   clockwise degrees; k scales lengths. */
+function _areaSigsXform(f,rot,k){
+  if(typeof _areaLabels==="undefined"||!_areaLabels)return;
+  _areaLabels.forEach(a=>(a&&a.arcSigs||[]).forEach(sg=>{
+    if(!sg)return;
+    if(sg.type==="spiral"){
+      if(sg.startE!=null){const q=f({E:sg.startE,N:sg.startN});sg.startE=q.E;sg.startN=q.N;}
+      if(rot&&typeof sg.startAz==="number")sg.startAz=((sg.startAz+rot)%360+360)%360;
+      if(k){if(typeof sg.L==="number")sg.L*=k;if(typeof sg.R==="number")sg.R*=k;}
+    } else if(sg.cx!=null){
+      const q=f({E:sg.cx,N:sg.cy});sg.cx=q.E;sg.cy=q.N;
+      if(k&&typeof sg.R==="number")sg.R*=k;
+    }
+  }));
+}
 function _areaCurveSignature(c){
   if(!c)return null;
   if(c.type==="spiral")return {type:"spiral",startE:c.startE,startN:c.startN,startAz:c.startAz,L:c.L,R:c.R,dir:c.dir,transition:c.transition};
@@ -9162,13 +9183,23 @@ function _recomputeAreaLabels(){
     const curves=(lbl.arcSigs||[]).map(s=>{
       if(s.type==="spiral")return plotConnections.find(c=>c.type==="spiral" &&
         Math.hypot(c.startE-s.startE,c.startN-s.startN)<0.02 && Math.abs(c.L-s.L)<0.02 && Math.abs(c.R-s.R)<0.02);
-      return plotConnections.find(c=>c.type==="arc" &&
+      const hit=plotConnections.find(c=>c.type==="arc" &&
         Math.abs(c.centerE-s.cx)<0.01 && Math.abs(c.centerN-s.cy)<0.01 && Math.abs(c.R-s.R)<0.01);
+      if(hit) return hit;
+      // 4.8.26: a label left behind by an older Rotate/Translate/job move still
+      // finds its arc — same radius, both ends on two of the label's corners
+      const near=(E,N)=>poly.some(p=>Math.hypot(p.Easting-E,p.Northing-N)<0.02);
+      const alt=plotConnections.find(c=>c.type==="arc"&&Math.abs(c.R-s.R)<0.01&&
+        near(c.centerE+c.R*Math.cos(c.startAngle),c.centerN+c.R*Math.sin(c.startAngle))&&
+        near(c.centerE+c.R*Math.cos(c.endAngle),c.centerN+c.R*Math.sin(c.endAngle)));
+      if(alt){ s.cx=alt.centerE; s.cy=alt.centerN; }
+      return alt;
     }).filter(Boolean).concat(_deedAreaArcs(),_deedAreaSpirals());
     const {area} = _computePolyArea(poly,curves);
     const cE = poly.reduce((s,p)=>s+p.Easting, 0)/poly.length;
     const cN = poly.reduce((s,p)=>s+p.Northing,0)/poly.length;
-    const u = lbl.u||units;
+    const u = units;   // 4.8.26: coordinates are always in the job's current units
+    lbl.u = u;
     lbl.label = u==="ft"
       ? (area/43560).toFixed(4)+" ac"
       : (area/10000).toFixed(4)+" ha";
@@ -10735,6 +10766,7 @@ function _cogoXformExtras(f,rot,k){
     });
   });
   if(typeof _areaLabels!=="undefined")(_areaLabels||[]).forEach(a=>{if(a.E!=null){const q=f(a);a.E=q.E;a.N=q.N;}});
+  if(typeof _areaSigsXform==="function")_areaSigsXform(f,rot,k);   // 4.8.26
   try{_recomputeAreaLabels();}catch(e){}
 }
 function cogoRotateAlign(){
@@ -14867,7 +14899,7 @@ function _jobTranslate(dE,dN){
     (pl.verts||[]).forEach(v=>{v.E+=dE;v.N+=dN;});
     (pl.segs||[]).forEach(s=>{if(s.centerE!=null){s.centerE+=dE;s.centerN+=dN;}});
   });
-  if(!_jobAdjScope)(_areaLabels||[]).forEach(a=>{if(a.E!=null){a.E+=dE;a.N+=dN;}});
+  if(!_jobAdjScope){(_areaLabels||[]).forEach(a=>{if(a.E!=null){a.E+=dE;a.N+=dN;}});if(typeof _areaSigsXform==="function")_areaSigsXform(q=>({E:q.E+dE,N:q.N+dN}),0,0);}
   _jobAdjDE+=dE;_jobAdjDN+=dN;
   plotPoints();
 }
@@ -14893,7 +14925,7 @@ function _jobRotateAbout(pE,pN,deg){
     (pl.verts||[]).forEach(v=>{const q=R(v.E,v.N);v.E=q.E;v.N=q.N;});
     (pl.segs||[]).forEach(sg=>{if(sg.centerE!=null){const q=R(sg.centerE,sg.centerN);sg.centerE=q.E;sg.centerN=q.N;}});
   });
-  if(!_jobAdjScope)(_areaLabels||[]).forEach(a=>{if(a.E!=null){const q=R(a.E,a.N);a.E=q.E;a.N=q.N;}});
+  if(!_jobAdjScope){(_areaLabels||[]).forEach(a=>{if(a.E!=null){const q=R(a.E,a.N);a.E=q.E;a.N=q.N;}});if(typeof _areaSigsXform==="function")_areaSigsXform(q=>R(q.E,q.N),deg,0);}
   _jobAdjROT+=deg;
   plotPoints();
 }
@@ -16089,6 +16121,7 @@ function _shiftAllCoords(dE,dN){
     (pl.segs||[]).forEach(sg=>{if(sg&&sg.type==="arc"){sg.centerE+=dE;sg.centerN+=dN;}});
   });
   _areaLabels.forEach(l=>{l.E+=dE;l.N+=dN;});
+  if(typeof _areaSigsXform==="function")_areaSigsXform(q=>({E:q.E+dE,N:q.N+dN}),0,0);   // 4.8.26
   if(typeof _deedPlot!=="undefined"&&_deedPlot){_deedPlot.figures.forEach(f=>{if(f.pobE!=null){f.pobE+=dE;f.pobN+=dN;}});_deedRecompute();}
 }
 

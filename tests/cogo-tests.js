@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.25 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.26 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -367,6 +367,37 @@ console.log('— 4.8.25: KML batches, NGS marks and folder-copy names are per jo
   t('a unique job name keeps its plain file name', nm.solo==="Lot_7.csv", nm);
   t('two jobs named the same get different folder copies', nm.two!==nm.one||!/^Smith_/.test(nm.two), nm);
   t('the second "Smith" is told apart by its id', /^Smith_[a-z0-9]{1,6}\.csv$/.test(nm.two), nm);
+}
+
+console.log('— 4.8.26: area labels keep their curves through Rotate / Translate / Scale and unit changes —');
+{
+  const SETUP=`units="ft";showResult=function(){};
+    points=[{Point:1,Easting:5100,Northing:5000,Elevation:0,Type:"Shot",Flag:""},{Point:2,Easting:5000,Northing:4900,Elevation:0,Type:"Shot",Flag:""},
+            {Point:3,Easting:5000,Northing:5000,Elevation:0,Type:"Shot",Flag:""}];
+    plotConnections=[_buildArcConn(5000,5000,100,90,180,"cw","solid")];_areaLabels=[];
+    const P=n=>points.find(p=>p.Point===n);const poly=[P(1),P(2),P(3)];
+    _drawAreaLabel(poly,_computePolyArea(poly,[plotConnections[0]]).area,"ft",[_areaCurveSignature(plotConnections[0])]);`;
+  const q=(Math.PI*100*100/4/43560).toFixed(4)+" ac";
+  const a=boot();
+  const tr=sr(a,`(function(){${SETUP}
+    const dN_=100;points.forEach(p=>{p.Northing+=dN_;});_cogoXformExtras(q=>({E:q.E,N:q.N+dN_}),0);
+    plotConnections.forEach(c=>{if(c.type==="arc")c.centerN+=dN_;});_recomputeAreaLabels();return _areaLabels[0].label;})()`);
+  t('after Translate the label is still the curved area ('+q+')', tr===q, tr);
+  const rot=sr(a,`(function(){${SETUP}
+    const deg=30,c=Math.cos(deg*Math.PI/180),s=Math.sin(deg*Math.PI/180);
+    points.forEach(p=>{const z=_rotateEN(p.Easting,p.Northing,4000,4000,c,s);p.Easting=z.E;p.Northing=z.N;});
+    _cogoXformExtras(z=>_rotateEN(z.E,z.N,4000,4000,c,s),deg);
+    plotConnections.forEach(k=>{if(k.type==="arc"){const z=_rotateEN(k.centerE,k.centerN,4000,4000,c,s);k.centerE=z.E;k.centerN=z.N;k.startAngle-=deg*Math.PI/180;k.endAngle-=deg*Math.PI/180;}});
+    _recomputeAreaLabels();return _areaLabels[0].label;})()`);
+  t('after Rotate 30° about another point it is still the curved area', rot===q, rot);
+  const cv=sr(a,`(function(){${SETUP}_convertLinearUnits(0.3048006096);units="m";_recomputeAreaLabels();return _areaLabels[0].label;})()`);
+  t('after ft→m it reads the curved area in hectares', cv===(Math.PI*100*100/4*0.3048006096**2/10000).toFixed(4)+" ha", cv);
+  const old=sr(a,`(function(){units="ft";
+    points=[{Point:1,Easting:5100,Northing:5100,Elevation:0},{Point:2,Easting:5000,Northing:5000,Elevation:0},{Point:3,Easting:5000,Northing:5100,Elevation:0}];
+    plotConnections=[_buildArcConn(5000,5100,100,90,180,"cw","solid")];
+    _areaLabels=[{E:5030,N:5070,label:"0.1148 ac",ptNums:[1,2,3],u:"ft",arcSigs:[{type:"arc",cx:5000,cy:5000,R:100}]}];
+    _recomputeAreaLabels();return _areaLabels[0].label;})()`);
+  t('a label left behind by an older version finds its arc again', old===q, old);
 }
 
 (async()=>{
