@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.27">
+<meta name="application-name" content="ChainLink-v4.8.28">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.27</title>
+<title>ChainLink Survey v4.8.28</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.27";
+const APP_VERSION = "4.8.28";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -11354,7 +11354,9 @@ function _deedNormalize(t){
     // DUE, DEFLECT, or a list number) becomes a THENCE sentinel before the
     // whitespace collapse erases the break
     .replace(/\r?\n(?=\s*(?:N\b|S\b|NORTH\b|SOUTH\b|DUE\b|DEFLECT|THEN\b|\d{1,2}\s*[.)]))/gi," THENCE ")
-    .replace(/\.\s+(?=(?:N|S|NORTH|SOUTH)\s*\.?\s*\d{1,2}\s*(?:°|-|DEG)[^.]*?\d[^.]*?(?:FEET|FOOT|FT|CHAIN|ROD|POLE|PERCH|VARA|['\u2032]))/gi," THENCE ")
+    // 4.8.28: not after an abbreviation that introduces the bearing — "CH. BRG. S 45°00'00" W"
+    // was cut into a new course, and the curve's chord became a straight line
+    .replace(/(?<!\b(?:BRG|BRNG|BEAR|CH|CHD|CHRD|CHORD))\.\s+(?=(?:N|S|NORTH|SOUTH)\s*\.?\s*\d{1,2}\s*(?:°|-|DEG)[^.]*?\d[^.]*?(?:FEET|FOOT|FT|CHAIN|ROD|POLE|PERCH|VARA|['\u2032]))/gi," THENCE ")
     // "…described. FROM said POINT OF BEGINNING continue…" — a new sentence
     // starting the boundary after a commence chain; break it into its own course
     .replace(/\.\s+(?=FROM\s+(?:SAID|THE|THIS)\s+(?:TRUE\s+)?POINT OF BEGINNING)/gi," THENCE ")
@@ -11374,6 +11376,14 @@ function _deedNormalize(t){
     .replace(/\u00BD/g," 1/2").replace(/\u00BC/g," 1/4").replace(/\u00BE/g," 3/4")
     .replace(/\s+/g," ")
     .toUpperCase()
+    // 4.8.28: plat curve shorthand — "(R=500.00', L=100.00', CB=S 45°00'00" W, CD=99.83')".
+    // It was read as a straight 500 ft line: the radius taken for the distance.
+    // Spelled out, the curve reader already handles every part.
+    .replace(/\bR\s*[=:]\s*(?=\d)/g,"RADIUS=")
+    .replace(/\b(?:L|LC|AL)\s*[=:]\s*(?=\d)/g,"ARC=")
+    .replace(/\b(?:CB|CHB|CH\.?\s*BRG\.?|CHD\.?\s*BRG\.?)\s*[=:]?\s*(?=(?:N|S|NORTH|SOUTH)\b|(?:N|S)\s*\d)/g,"CHORD BEARING=")
+    .replace(/\b(?:CD|CH|CHD|CL)\s*[=:]\s*(?=\d)/g,"CHORD=")
+    .replace(/(?:\bD|\u0394|\bDELTA)\s*[=:]\s*(?=\d)/g,"DELTA ANGLE OF ")
     // — 4.8.12 additions (each from a real published notice) —
     // "SIXTY-ONE (61) DEGREES, TWENTY-TWO (22) MINUTES, TWO (2) SECONDS" — the figure in parentheses governs
     .replace(/\b(?:(?:ZERO|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN|SIXTEEN|SEVENTEEN|EIGHTEEN|NINETEEN|TWENTY|THIRTY|FORTY|FOURTY|FIFTY|SIXTY|SEVENTY|EIGHTY|NINETY|HUNDRED)[\s-]+)*\(\s*(\d{1,3}(?:\.\d+)?)\s*\)\s*(?=(?:DEGREES?|MINUTES?|MIN|SECONDS?|SEC)\b)/g,"$1 ")
@@ -11472,6 +11482,11 @@ function _deedNormalize(t){
     .replace(/(\d)\s+1\/2\b/g,"$1.5").replace(/(\d)\s+1\/4\b/g,"$1.25").replace(/(\d)\s+3\/4\b/g,"$1.75")
     .replace(/(\d)\s+1\/3\b/g,"$1.3333").replace(/(\d)\s+2\/3\b/g,"$1.6667")
     .replace(/(\d)\s+([1357])\/8\b/g,(m,a,b)=>a+"."+(parseInt(b,10)*125).toString().padStart(3,"0"))
+    // 4.8.28: a bare fraction of a distance unit — "1/2 CHAIN", "3/4 OF A CHAIN". The
+    // 2 of "1/2 CHAIN" was read as the distance: 132 ft for 33. Section fractions
+    // ("SE 1/4") are untouched — no distance unit follows them.
+    .replace(/(^|[^\d.\/])([1-9])\/([2348])\s*(?:OF\s+(?:AN?\s+)?)?(?=(?:CHAINS?|CH\b|RODS?|POLES?|PERCH(?:ES)?\b|LINKS?|FEET|FOOT|FT\b|YARDS?|VARAS?)\b)/g,
+      (m,pre,a,b)=>pre+(+(parseInt(a,10)/parseInt(b,10)).toFixed(4))+" ")
     // dash where the degree count should be: "S - degrees 03'08\"" = zero degrees
     .replace(/\b(N|S|NORTH|SOUTH)\s*[\u2013\u2014-]\s+DEGREES/g,"$1 0 DEGREES")
     // seconds marked with an apostrophe: 04'27' W -> 04'27" W

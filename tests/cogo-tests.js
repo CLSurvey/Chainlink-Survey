@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.27 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.28 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -439,6 +439,24 @@ console.log('— 4.8.27: stations, NGS cards, XML exports and CSV records —');
   t('and so does one with an inch mark and a comma', rt&&rt[1]&&rt[1][2]==='5/8" IR, CAP', rt);
   const sp=J(a,`JSON.stringify(_splitCSVLine('1,1000,500,10,5/8" IR,EXTRA'))`);
   t('an unquoted 5/8" IR does not swallow the next field', sp&&sp.length===6&&sp[4]==='5/8" IR'&&sp[5]==="EXTRA", sp);
+}
+
+console.log('— 4.8.28: deed fractions and plat curve shorthand —');
+{
+  const a=boot();
+  const D=txt=>J(a,`(function(){const c=parseDeedText(${JSON.stringify(txt)});const comp=computeDeed(c,0,0,0);const v=comp.verts,p=v[v.length-2]||{E:0,N:0},q=v[v.length-1]||{E:0,N:0};
+    return JSON.stringify({types:c.map(x=>x.type),dist:(c.find(x=>x.type==="line")||{}).dist,ch:Math.hypot(q.E-p.E,q.N-p.N),az:((Math.atan2(q.E-p.E,q.N-p.N)*180/Math.PI)+360)%360});})()`);
+  const h=D("thence N 10 E 1/2 chain"), q=D("thence S 0 W 3/4 of a chain to a stake");
+  t('"1/2 chain" is 33 ft (it read 132)', near(h.dist,33,1e-9), h);
+  t('"3/4 of a chain" is 49.5 ft', near(q.dist,49.5,1e-9), q);
+  const ali=sr(a,`_deedNormalize("THE SE 1/4 OF THE NW 1/4 OF SECTION 12, A 1/2 INCH REBAR")`);
+  t('section fractions and a 1/2 inch rebar are left alone', ali==="THE SE 1/4 OF THE NW 1/4 OF SECTION 12, A 1/2 INCH REBAR", ali);
+  for(const txt of [`thence along a curve to the right (R=500.00', L=100.00', CB=S 45°00'00" W, CD=99.83')`,
+                    `thence along a curve to the right, R=500.00', L=100.00', CB=S 45°00'00" W, CD=99.83'`,
+                    `thence along a curve to the right having R=500.00 feet, L=100.00 feet, Ch. Brg. S 45°00'00" W, Ch. 99.83 feet`]){
+    const r=D(txt);
+    t('curve shorthand: '+txt.slice(36,70)+'… is one curve, chord S45°W 99.83', r.types.length===1&&r.types[0]==="curve"&&near(r.ch,99.83,0.01)&&near(r.az,225,1e-6), r);
+  }
 }
 
 (async()=>{
