@@ -3,7 +3,7 @@
 Run from the repository root with Node (no packages needed). Each takes the
 path to `index.html` as an optional argument and defaults to `./index.html`.
 
-    node tests/chainlink-tests.js      # deed-parser regression suite, ~2 min; compare the final table to EXPECTED in its header
+    node tests/chainlink-tests.js      # deed-parser regression suite, ~2 min; since 4.8.29 every battery passes — any failure is a regression
     node tests/deed-diag-tests.js      # turned angles, blunder detection, 65 deed phrasings, 19 real published descriptions, gap bridging and closure solving
     node tests/angleright-tests.js     # backsight / angle-right shots
     node tests/ui-tests.js             # point dock, connect flow, polyline labels
@@ -15,9 +15,9 @@ path to `index.html` as an optional argument and defaults to `./index.html`.
     node tests/app-smoke.js            # whole-app load test
     node tests/compat-tests.js         # every saved field survives save/reopen and the CSV copy; jobs and CSVs from older versions load whole; anchors survive and copied ones are caught
     node tests/field-tests.js          # field-session findings (4.8.19): stakeout in angle-right mode, Bowditch holds the start, stacked-point chooser, FIT centring, deed undo step, far-import warning, 3D check shot, two-face description, GeoJSON lon/lat
-    node tests/cogo-tests.js           # 4.8.22–4.8.28 findings: deed fractions and plat curve shorthand, station rounding, NGS card escaping, XML exports, CSV records with line breaks and inch marks, area labels keep curves through transforms, text from job files shown as text, two open copies, folder-copy names and flush, KML batches, NGS marks per job, CSV header columns, DXF major/mirrored arcs, map delete undo, unit-conversion undo of the anchor, Correct Shot CSF, deflection angle, closed polyline offset, Edit Coords zero, cancelled-save undo, dashed boundaries in COGO Area, spiral samples on unit change, CSF kept off elevations, zenith angle kept in DDD.MMSS on re-entry, NaN intersection points, prorate excess labels
+    node tests/cogo-tests.js           # 4.8.22–4.8.29 findings: deed wording (written bearings, compass points, miles, word fractions, decimal commas, radial entries, chord forms), deed fractions and plat curve shorthand, station rounding, NGS card escaping, XML exports, CSV records with line breaks and inch marks, area labels keep curves through transforms, text from job files shown as text, two open copies, folder-copy names and flush, KML batches, NGS marks per job, CSV header columns, DXF major/mirrored arcs, map delete undo, unit-conversion undo of the anchor, Correct Shot CSF, deflection angle, closed polyline offset, Edit Coords zero, cancelled-save undo, dashed boundaries in COGO Area, spiral samples on unit change, CSF kept off elevations, zenith angle kept in DDD.MMSS on re-entry, NaN intersection points, prorate excess labels
 
-All of them must pass (or match the expected table) before a new `index.html` ships.
+All of them must pass before a new `index.html` ships.
 
 ## Compatibility fixtures
 

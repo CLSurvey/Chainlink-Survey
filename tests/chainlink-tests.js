@@ -9,7 +9,11 @@
      known  25/0   intl   19/1   curves 10/1   texas  18/0   louisiana 13/0
      circle  5/0   ties    5/1   etowah  8/0   al2     3/2   al3  7/0
      al4     5/0   al5     5/0   long   10/0   aliquot 11/0, aliqcal 9/0, aliqplace 7/0, realdeeds 10-11/0 by version (need >=4.3.63/64/72/78)
-   Known-acceptable failures (deliberate non-goals / test artifacts):
+   4.8.29: every battery passes. The old known failures were fixed in the parser (spelled-out
+   bearings, NORTHEAST, decimal comma, mid-sentence POB) or were faults in the tests (a bearing
+   writer without carry, a Charlotte deed that didn't close, Full Moon miscounted, a radial test
+   that expected the old two-call form). Any failure now is a regression.
+   Former known-acceptable failures (kept for history):
      batch2: spelled-out bearings x2 | batch3: 2-seg radial isolated form
      batch4: spelled-out bearing | batch5: 12-gon rounding x2 + RNG roundtrip
      intl: decimal-comma | curves: my-test-geometry (Charlotte-style)
@@ -102,7 +106,8 @@ T('tangent curve L, radius+arc',()=>{const c=parseDeedText('thence along a curve
 T('curve R+delta, no arc',()=>{const c=parseDeedText('thence along a curve to the right, radius 500.00 feet, central angle 15°00\u201900\u2033')[0];return c&&c.type==='curve'&&Math.abs(c.radius-500)<0.1&&c.delta&&Math.abs(c.delta-15)<0.01;});
 T('curve chord bearing+chord dist',()=>{const c=parseDeedText('thence along a curve, radius 300, chord bears N 45°00\u201900\u2033 E, chord 141.42 feet')[0];return c&&c.type==='curve'&&c.chordB&&Math.abs(c.chordD-141.42)<0.1;});
 T('curve delta D-M-S spelled',()=>{const c=parseDeedText('thence on a curve to the left with a radius of 1000 feet through a central angle of 05 degrees 30 minutes 00 seconds an arc distance of 96.00 feet')[0];return c&&c.type==='curve'&&c.delta&&Math.abs(c.delta-5.5)<0.01;});
-T('nontangent radial "radius bears"',()=>{const c=parseDeedText('thence to a point on a curve to which the radius bears S 20°00\u201900\u2033 E a distance of 400.00 feet; thence along said curve, delta 10°00\u201900\u2033, arc 69.81 feet')[1];return c&&c.type==='curve'&&c.radialAz!=null;});
+// 4.8.29: the radial entry is merged into the curve it starts, so the curve is found, not taken as call [1]
+T('nontangent radial "radius bears"',()=>{const c=parseDeedText('thence to a point on a curve to which the radius bears S 20°00\u201900\u2033 E a distance of 400.00 feet; thence along said curve, delta 10°00\u201900\u2033, arc 69.81 feet').find(x=>x.type==='curve');return c&&c.radialAz!=null&&Math.abs(c.radialAz-160)<1e-6&&c.radius===400;});
 T('full circle-tangent square w/ fillet closes',()=>{const c=closeOf('Begin at P; thence N 0-0-0 E 100 feet; thence along a curve to the right radius 50 feet arc 78.54 feet; thence S 90-0-0 E 100 feet; thence S 0-0-0 W 150 feet; thence N 90-0-0 W 150 feet to P');return c!=null;});
 
 console.log('=== AREA / CLOSURE MATH ===');
@@ -154,7 +159,7 @@ const closeOf=txt=>{const f=parseDeedFigures(txt)[0];if(!f)return null;const g=c
 console.log('=== BEARING VARIANTS (20) ===');
 T('N 47 23 10 E (space DMS)',()=>near(az('N 47 23 10 E'),47.386));
 T('N4723 10E tight',()=>az('N4723 10E')===null||near(az('N4723 10E'),47.386));
-T('North Forty-Seven... (words)',()=>az('North Forty-Seven Degrees East')===null);
+T('North Forty-Seven... (words)',()=>near(az('North Forty-Seven Degrees East'),47));   // 4.8.29: read (it was read as due North)
 T('N 47°23.5\u2032 E (decimal min)',()=>near(az('N 47°23.5\u2032 E'),47.3917));
 T('N 47°23\u201910.55\u2033 E (decimal sec)',()=>near(az('N 47°23\u201910.55\u2033 E'),47.38626));
 T('DUE N',()=>near(az('DUE N'),0));
@@ -269,7 +274,7 @@ function ngon(n,R){
   for(let i=0;i<n;i++){const a=pts[i],b=pts[(i+1)%n];const dE=b[0]-a[0],dN=b[1]-a[1];const az=(Math.atan2(dE,dN)*180/Math.PI+360)%360;const d=Math.hypot(dE,dN);s+='; thence '+_azStr(az)+' '+d.toFixed(4)+' feet';}
   s+=' to POB';return s;
 }
-function _azStr(az){az=((az%360)+360)%360;let q1,q2,a;if(az<=90){q1='N';q2='E';a=az;}else if(az<=180){q1='S';q2='E';a=180-az;}else if(az<=270){q1='S';q2='W';a=az-180;}else{q1='N';q2='W';a=360-az;}const d=Math.floor(a),m=Math.floor((a-d)*60),sc=Math.round(((a-d)*60-m)*60);return q1+' '+d+'-'+String(m).padStart(2,'0')+'-'+String(sc).padStart(2,'0')+' '+q2;}
+function _azStr(az){az=((az%360)+360)%360;let q1,q2,a;if(az<=90){q1='N';q2='E';a=az;}else if(az<=180){q1='S';q2='E';a=180-az;}else if(az<=270){q1='S';q2='W';a=az-180;}else{q1='N';q2='W';a=360-az;}let d=Math.floor(a),m=Math.floor((a-d)*60),sc=Math.round(((a-d)*60-m)*60);if(sc>=60){sc-=60;m++;}if(m>=60){m-=60;d++;}/* 4.8.29: carry — it wrote 44-59-60, an invalid bearing the app rightly refuses */return q1+' '+d+'-'+String(m).padStart(2,'0')+'-'+String(sc).padStart(2,'0')+' '+q2;}
 
 console.log('=== GEOMETRY BY CONSTRUCTION (12) ===');
 [3,4,5,6,8,12].forEach(n=>{
@@ -569,7 +574,9 @@ T('tangent 90° arc square-with-fillet closes','Begin; thence N 0-0-0 E 100 feet
 // half-circle: N 0 E 100, then curve R=50 delta 180 (U-turn) tangent, then S 0 W 100, then close 100
 T('180° U-turn arc closes','Begin; thence N 0-0-0 E 100 feet; thence along a curve to the right, radius 50 feet, central angle 180 degrees, arc 157.08 feet; thence S 0-0-0 W 100 feet; thence N 90-0-0 W 100 feet to POB',1.0);
 // tangent curve where delta from chord: N45E 100, curve L R=100 arc 78.54 (45deg), then...
-T('chord-bearing curve closes (Charlotte-style)','Begin; thence N 0-0-0 E 100 feet; thence with a curve turning to the right with a radius of 100 feet, with a central angle of 90 degrees, with an arc length of 157.08 feet, with a chord bearing of N 45-0-0 E, with a chord length of 141.42 feet; thence S 0-0-0 E 100 feet; thence S 90-0-0 W 200 feet; thence N 0-0-0 W 100 feet to POB',2.0);
+// 4.8.29: the deed as first written did not close — after the curve ends at (100,200) it ran S 100, W 200,
+// N 100 and stopped 223.6 ft (√(100²+200²)) from the start, which is exactly what the app reported.
+T('chord-bearing curve closes (Charlotte-style)','Begin; thence N 0-0-0 E 100 feet; thence with a curve turning to the right with a radius of 100 feet, with a central angle of 90 degrees, with an arc length of 157.08 feet, with a chord bearing of N 45-0-0 E, with a chord length of 141.42 feet; thence S 0-0-0 E 200 feet; thence S 90-0-0 W 100 feet to POB',2.0);
 
 console.log('=== REGRESSION (known-good curve deeds) ===');
 const fs=_deedFS;
@@ -824,7 +831,9 @@ const deeds=[
  4],
 ['Full Moon Addn, Walker Co (DMS + parenthetical curve defs, P.C./P.O.C.)',
  'Commence at an existing 5/8" rebar at the Northwest corner of Lot 2 of said Subdivision for the Point of Beginning and run South 14\u00b0 29\u2019 34\u201d West along the West line of Lot 2 for 333.54 feet to an existing 5/8" rebar at the Southwest corner of Lot 2; thence South 88\u00b0 35\u2019 05\u201d East along the South line of Lot 2 for 41.39 feet; thence continue South 14\u00b0 29\u2019 34\u201d West for 24.00 feet, thence North 75\u00b0 30\u2019 26\u201d West for 246.86 feet, thence North 14\u00b0 29\u2019 34\u201d East for 24.00 feet, thence South 75\u00b0 30\u2019 26\u201d East for 80.00 feet to the P.C. of a curve to the left (Radius = 22.00\u2019, Delta = 90\u00b0 00\u2019 23\u201d, Chord = North 59\u00b0 29\u2019 20\u201d East, 31.11 feet), thence run in a Northeasterly direction along the arc of said curve for 34.56 feet to a point on South right-of-way of Alabama Highway 5, thence South 75\u00b0 30\u2019 26\u201d East along said right-of-way for 35.00 feet, thence South 75\u00b0 30\u2019 26\u201d East for 87.86 feet to the Point of Beginning.',
- 8],
+ 9],   // 4.8.29: the text has NINE calls (the 35.00 and 87.86 legs share a bearing but are two
+       // calls); "8" was a miscount. It doesn't close by ~300 ft because this excerpt has no
+       // return courses — checked by hand, matching the app.
 ];
 let pass=0,fail=0;
 deeds.forEach(([name,txt,want])=>{

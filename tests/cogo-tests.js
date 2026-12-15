@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.28 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.29 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -457,6 +457,31 @@ console.log('— 4.8.28: deed fractions and plat curve shorthand —');
     const r=D(txt);
     t('curve shorthand: '+txt.slice(36,70)+'… is one curve, chord S45°W 99.83', r.types.length===1&&r.types[0]==="curve"&&near(r.ch,99.83,0.01)&&near(r.az,225,1e-6), r);
   }
+}
+
+console.log('— 4.8.29: deed wording —');
+{
+  const a=boot();
+  const L=txt=>J(a,`(function(){const c=parseDeedText(${JSON.stringify(txt)});const l=c.find(x=>x.type==="line")||c[0]||{};
+    return JSON.stringify({n:c.length,types:c.map(x=>x.type),az:l.bearing?_deedBearingToAz(l.bearing):(l.compassAz!=null?l.compassAz:null),dist:l.dist});})()`);
+  const cases=[["thence North Forty-Seven Degrees East 100 feet",47,100,"written-out bearing (was due North)"],
+    ["thence South Eighty Nine Degrees Thirty Minutes West 200 feet",269.5,200,"written-out degrees and minutes"],
+    ["thence N45W 100 feet",315,100,"bearing with no spaces"],["thence N 10 E 1/4 mile",10,1320,"a quarter mile"],
+    ["thence N 10 E one-half chain",10,33,"a fraction in words"],["thence N 0-0-0 E 45,5 metres to a point",0,149.2779,"a decimal comma"],
+    ["thence NORTHEAST 10 poles to a stake",45,165,"a bare point of the compass"]];
+  for(const [txt,az,d,nm] of cases){const r=J(a,`(function(){const c=parseDeedText(${JSON.stringify(txt)});const l=c.find(x=>x.type==="line")||{};return JSON.stringify({az:l.bearing?_deedBearingToAz(l.bearing):(l.compassAz!=null?l.compassAz:null),dist:l.dist});})()`);
+    t(nm+': '+txt.slice(7), near(r.az,az,1e-6)&&near(r.dist,d,1e-3), r);}
+  const corner=J(a,`JSON.stringify(parseDeedText("thence to the Northeast corner of said lot, 100 feet").map(x=>x.type))`);
+  t('"the Northeast corner" is not read as a bearing', Array.isArray(corner)&&corner[0]==="partial", corner);
+  const pima=J(a,`JSON.stringify(parseDeedText("thence N 28 W 67.99 feet to a point on a curve from which the radius bears S 39°23'41\\" E, a distance of 614.58 feet; thence continue along the arc of said curve northeasterly concave to the southeast having a radius of 614.58 feet, a central angle of 25°14'35\\", an arc distance of 270.77 feet").map(x=>[x.type,x.dist||x.radius]))`);
+  t('the course before "to a point on a curve" is kept (it was dropped)', pima&&pima.length===2&&pima[0][0]==="line"&&near(pima[0][1],67.99,1e-9)&&pima[1][0]==="curve"&&pima[1][1]===614.58, pima);
+  const chord=J(a,`(function(){const c=parseDeedText("thence S 45°00'00\\" W along a curve to the right, R=500.00', 99.83' (chord)");const g=computeDeed(c,0,0,0),v=g.verts,q=v[v.length-1];return JSON.stringify({types:c.map(x=>x.type),E:q.E,N:q.N});})()`);
+  t('"S 45° W along a curve …, 99.83\' (chord)" ends S45°W 99.83 ft', chord&&chord.types.length===1&&near(Math.hypot(chord.E,chord.N),99.83,0.01)&&near(chord.E,chord.N,1e-6), chord);
+  const dec=J(a,`(function(){const c=parseDeedText("thence N 0°00'00\\" E 100 feet; thence along a curve to the right having a radius of 500.00 feet and a central angle of 11.4592 degrees");const cv=c.find(x=>x.type==="curve");return JSON.stringify(cv&&cv.delta);})()`);
+  t('a decimal central angle is read', near(dec,11.4592,1e-9), dec);
+  const berea=J(a,`(function(){const f=parseDeedFigures("A lot beginning at a point in the North line of Berea Street which is 316 feet west of the west line of College Street, and from said point of beginning run in a northerly direction and at right angles to the north line of Berea Street a distance of 185 feet to a point, thence deflecting to the left at an angle of 96 degrees 00 minutes and run in a westerly direction a distance of 150 feet to a point; thence in a southerly direction a distance of 190 feet to a point; thence in an easterly direction a distance of 155 feet to the point of beginning.")[0];
+    return JSON.stringify(f.calls.filter(c=>!c.tie&&c.type!=="partial").map(c=>c.dist));})()`);
+  t('Berea St (Gadsden): the course in the beginning sentence is read — 185, 150, 190, 155', Array.isArray(berea)&&berea.join()==="185,150,190,155", berea);
 }
 
 (async()=>{

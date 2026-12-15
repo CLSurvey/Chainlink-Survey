@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.28">
+<meta name="application-name" content="ChainLink-v4.8.29">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.28</title>
+<title>ChainLink Survey v4.8.29</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.28";
+const APP_VERSION = "4.8.29";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -11207,6 +11207,7 @@ const _DEED_UNIT_FT={
   YARD:3, YARDS:3, YD:3, YDS:3,   // old rural Alabama deeds chain in yards
   VARA:2.7777778, VARAS:2.7777778, VR:2.7777778, VRS:2.7777778,   // Texas vara, 33⅓ in
   ARPENT:191.994, ARPENTS:191.994, ARPEN:191.994, ARPENS:191.994,   // Louisiana/Quebec French arpent
+  MILE:5280, MILES:5280,   // 4.8.29: "1/4 mile" had no distance
   M:3.280833333, METER:3.280833333, METERS:3.280833333, METRE:3.280833333, METRES:3.280833333
 };
 
@@ -11360,6 +11361,10 @@ function _deedNormalize(t){
     // "…described. FROM said POINT OF BEGINNING continue…" — a new sentence
     // starting the boundary after a commence chain; break it into its own course
     .replace(/\.\s+(?=FROM\s+(?:SAID|THE|THIS)\s+(?:TRUE\s+)?POINT OF BEGINNING)/gi," THENCE ")
+    // 4.8.29: …the same mid-sentence — "…316 feet west of College Street, and from said point
+    // of beginning run in a northerly direction … 185 feet". The first course stayed inside
+    // the beginning sentence and was lost (Berea St, Gadsden). Only when a course verb follows.
+    .replace(/,\s*(?:AND\s+)?(?=FROM\s+(?:SAID|THE|THIS)\s+(?:TRUE\s+)?POINT\s+OF\s+BEGINNING\s*,?\s*(?:RUN|RUNNING|THENCE|GO|PROCEED|CONTINUE)\b)/gi," THENCE ")
     // every dash/minus variant -> plain hyphen
     .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g,"-")
     .replace(/[\u2018\u2019\u2032\u02B9\u02BC\u00B4\u0060]/g,"'")
@@ -11380,6 +11385,11 @@ function _deedNormalize(t){
     // It was read as a straight 500 ft line: the radius taken for the distance.
     // Spelled out, the curve reader already handles every part.
     .replace(/\bR\s*[=:]\s*(?=\d)/g,"RADIUS=")
+    // 4.8.29: a chord written after its figure — "99.83' (CHORD)"
+    .replace(/(\d+(?:\.\d+)?)\s*(?:'|FEET|FT\.?)?\s*\(\s*CHORD\s*\)/g,"CHORD=$1'")
+    // 4.8.29: a bearing written straight before "along a curve" (no distance between) is the
+    // curve's chord bearing — "S 45°00'00" W along a curve to the right, R=500', 99.83' (chord)"
+    .replace(/\b((?:N|S|NORTH|SOUTH)\s*\.?\s*\d{1,3}(?:[^,;0-9]{0,6}\d{1,2}){0,2}[^,;A-Z]{0,8}\s*(?:E|W|EAST|WEST))\.?\s+ALONG\s+(AN?|THE)\s+((?:NON-?\s*TANGENT\s+)?CURVE\b[^,;]*)/g,"ALONG $2 $3, CHORD BEARING=$1")
     .replace(/\b(?:L|LC|AL)\s*[=:]\s*(?=\d)/g,"ARC=")
     .replace(/\b(?:CB|CHB|CH\.?\s*BRG\.?|CHD\.?\s*BRG\.?)\s*[=:]?\s*(?=(?:N|S|NORTH|SOUTH)\b|(?:N|S)\s*\d)/g,"CHORD BEARING=")
     .replace(/\b(?:CD|CH|CHD|CL)\s*[=:]\s*(?=\d)/g,"CHORD=")
@@ -11387,6 +11397,14 @@ function _deedNormalize(t){
     // — 4.8.12 additions (each from a real published notice) —
     // "SIXTY-ONE (61) DEGREES, TWENTY-TWO (22) MINUTES, TWO (2) SECONDS" — the figure in parentheses governs
     .replace(/\b(?:(?:ZERO|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN|SIXTEEN|SEVENTEEN|EIGHTEEN|NINETEEN|TWENTY|THIRTY|FORTY|FOURTY|FIFTY|SIXTY|SEVENTY|EIGHTY|NINETY|HUNDRED)[\s-]+)*\(\s*(\d{1,3}(?:\.\d+)?)\s*\)\s*(?=(?:DEGREES?|MINUTES?|MIN|SECONDS?|SEC)\b)/g,"$1 ")
+    // 4.8.29: the same words with NO figure — "NORTH FORTY-SEVEN DEGREES EAST" was read as due
+    // North (a 47° error). Words for 0–99 directly before DEGREES / MINUTES / SECONDS become the figure.
+    .replace(/\b((?:ZERO|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN|SIXTEEN|SEVENTEEN|EIGHTEEN|NINETEEN|TWENTY|THIRTY|FORTY|FOURTY|FIFTY|SIXTY|SEVENTY|EIGHTY|NINETY)(?:[\s-]+(?:ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE))?)\s+(?=(?:DEGREES?|DEG|MINUTES?|MIN|SECONDS?|SEC)\b)/g,(m,w)=>{
+      const U={ZERO:0,ONE:1,TWO:2,THREE:3,FOUR:4,FIVE:5,SIX:6,SEVEN:7,EIGHT:8,NINE:9,TEN:10,ELEVEN:11,TWELVE:12,THIRTEEN:13,FOURTEEN:14,FIFTEEN:15,SIXTEEN:16,SEVENTEEN:17,EIGHTEEN:18,NINETEEN:19,
+               TWENTY:20,THIRTY:30,FORTY:40,FOURTY:40,FIFTY:50,SIXTY:60,SEVENTY:70,EIGHTY:80,NINETY:90};
+      const v=w.split(/[\s-]+/).reduce((t,x)=>t+(U[x]||0),0);
+      return v+" ";
+    })
     // commas inside a bearing: "46 DEGREES, 22 MINUTES, 08 SECONDS, EAST"
     .replace(/\b(DEGREES?)\s*,\s*(?=\d{1,2}(?:\.\d+)?\s*(?:MINUTES?\b|MIN\b|'))/g,"$1 ")
     .replace(/\b(MINUTES?)\s*,\s*(?=\d{1,2}(?:\.\d+)?\s*(?:SECONDS?\b|SEC\b|"))/g,"$1 ")
@@ -11482,11 +11500,19 @@ function _deedNormalize(t){
     .replace(/(\d)\s+1\/2\b/g,"$1.5").replace(/(\d)\s+1\/4\b/g,"$1.25").replace(/(\d)\s+3\/4\b/g,"$1.75")
     .replace(/(\d)\s+1\/3\b/g,"$1.3333").replace(/(\d)\s+2\/3\b/g,"$1.6667")
     .replace(/(\d)\s+([1357])\/8\b/g,(m,a,b)=>a+"."+(parseInt(b,10)*125).toString().padStart(3,"0"))
+    // 4.8.29: a decimal comma — "45,5 METRES" read as 5 m. A thousands comma is always
+    // followed by three digits; one or two digits then a unit can only be a decimal.
+    .replace(/(\d),(\d{1,2})(?=\s*(?:METRES?|METERS?|M\b|FEET|FOOT|FT\b|CHAINS?|RODS?|POLES?|LINKS?|VARAS?|YARDS?)\b)/g,"$1.$2")
     // 4.8.28: a bare fraction of a distance unit — "1/2 CHAIN", "3/4 OF A CHAIN". The
     // 2 of "1/2 CHAIN" was read as the distance: 132 ft for 33. Section fractions
     // ("SE 1/4") are untouched — no distance unit follows them.
-    .replace(/(^|[^\d.\/])([1-9])\/([2348])\s*(?:OF\s+(?:AN?\s+)?)?(?=(?:CHAINS?|CH\b|RODS?|POLES?|PERCH(?:ES)?\b|LINKS?|FEET|FOOT|FT\b|YARDS?|VARAS?)\b)/g,
+    .replace(/(^|[^\d.\/])([1-9])\/([2348])\s*(?:OF\s+(?:AN?\s+)?)?(?=(?:CHAINS?|CH\b|RODS?|POLES?|PERCH(?:ES)?\b|LINKS?|FEET|FOOT|FT\b|YARDS?|VARAS?|MILES?)\b)/g,
       (m,pre,a,b)=>pre+(+(parseInt(a,10)/parseInt(b,10)).toFixed(4))+" ")
+    // 4.8.29: … and in words — "ONE-HALF CHAIN", "THREE-QUARTERS OF A MILE"
+    .replace(/\b(ONE[\s-]+HALF|ONE[\s-]+(?:QUARTER|FOURTH)|THREE[\s-]+(?:QUARTERS|FOURTHS)|ONE[\s-]+THIRD|TWO[\s-]+THIRDS|HALF\s+AN?)\s*(?:OF\s+(?:AN?\s+)?)?(?=(?:CHAINS?|RODS?|POLES?|PERCH(?:ES)?\b|LINKS?|FEET|FOOT|YARDS?|VARAS?|MILES?)\b)/g,
+      (m,w)=>({"ONEHALF":"0.5","ONEQUARTER":"0.25","ONEFOURTH":"0.25","THREEQUARTERS":"0.75","THREEFOURTHS":"0.75","ONETHIRD":"0.3333","TWOTHIRDS":"0.6667","HALFA":"0.5","HALFAN":"0.5"})[w.replace(/[\s-]+/g,"")]+" ")
+    // 4.8.29: a bearing with no spaces — "N45W 100 FEET", "N 45W" — when a distance follows
+    .replace(/\b([NS])\s?(\d{1,2}(?:\.\d+)?)\s?([EW])\b(?=\s*,?\s*\d)/g,"$1 $2 $3")
     // dash where the degree count should be: "S - degrees 03'08\"" = zero degrees
     .replace(/\b(N|S|NORTH|SOUTH)\s*[\u2013\u2014-]\s+DEGREES/g,"$1 0 DEGREES")
     // seconds marked with an apostrophe: 04'27' W -> 04'27" W
@@ -11664,7 +11690,7 @@ function _deedParseDistance1(seg){
   // Prefer an explicitly introduced course distance over incidental widths,
   // acreage references, coordinates, and monument dimensions earlier in the
   // same call: "50 feet wide ... for a distance of 815.11 feet".
-  const explicit=scrub.match(/(?:FOR\s+)?(?:AN?\s+)?(?:HORIZONTAL\s+|GROUND\s+|ACTUAL\s+)?(?:ARC\s+)?DISTANCE\s+(?:OF\s+)?(\d{1,6}(?:\.\d+)?)\s*(FEET|FOOT|FT\.?|YARDS?|YDS?\.?|CHAINS?|CH\.?|RODS?|POLES?|PERCH(?:ES)?|LINKS?|LKS?\.?|VARAS?|VRS?\.?|METERS?|METRES?|M\b)/);
+  const explicit=scrub.match(/(?:FOR\s+)?(?:AN?\s+)?(?:HORIZONTAL\s+|GROUND\s+|ACTUAL\s+)?(?:ARC\s+)?DISTANCE\s+(?:OF\s+)?(\d{1,6}(?:\.\d+)?)\s*(FEET|FOOT|FT\.?|MILES?|YARDS?|YDS?\.?|CHAINS?|CH\.?|RODS?|POLES?|PERCH(?:ES)?|LINKS?|LKS?\.?|VARAS?|VRS?\.?|METERS?|METRES?|M\b)/);
   // 4.8.11: "20 rods and 5 feet" — the feet were dropped
   const compF=scrub.match(/(\d{1,4}(?:\.\d+)?)\s*(CHAINS?|POLES?|RODS?|PERCHES?)\s*AND\s+(\d{1,3}(?:\.\d+)?)\s*(?:FEET|FOOT|FT)\b/);
   if(compF && (!explicit || compF.index===explicit.index+explicit[0].indexOf(explicit[1]))){
@@ -11684,7 +11710,7 @@ function _deedParseDistance1(seg){
     return {val:comp[1]+" "+comp[2].toLowerCase()+" "+comp[3]+" links",
             unit:comp[2], ft:parseFloat(comp[1])*base+parseFloat(comp[3])*0.66};
   }
-  const re=/(\d{1,6}(?:\.\d+)?)\s*(FEET|FOOT|FT\.?|YARDS?|YDS?\.?|CHAINS?|CH\.?|RODS?|POLES?|PERCH(?:ES)?|LINKS?|LKS?\.?|VARAS?|VRS?\.?|ARPENTS?|ARPENS?|METERS?|METRES?|M\b)/g;
+  const re=/(\d{1,6}(?:\.\d+)?)\s*(FEET|FOOT|FT\.?|MILES?|YARDS?|YDS?\.?|CHAINS?|CH\.?|RODS?|POLES?|PERCH(?:ES)?|LINKS?|LKS?\.?|VARAS?|VRS?\.?|ARPENTS?|ARPENS?|METERS?|METRES?|M\b)/g;
   let m;
   while((m=re.exec(scrub))){
     const u=m[2].replace(/\./g,"").replace(/S$/,"")==="FT"?"FT":m[2].replace(/\./g,"");
@@ -11704,7 +11730,8 @@ function _deedParseDistance1(seg){
   return null;
 }
 function _deedParseAngle(seg,label){
-  const re=new RegExp(label+"\\s*(?:ANGLE)?\\s*(?:OF|=|:)?\\s*(\\d{1,3})\\s*(?:°|DEGREES?|DEG\\.?|-|\\s)\\s*(?:(\\d{1,2})\\s*(?:'|MINUTES?|MIN\\.?|-|\\s))?\\s*(?:(\\d{1,2}(?:\\.\\d+)?)\\s*(?:\"|SECONDS?|SEC\\.?)?)?");
+  // 4.8.29: decimal degrees too — "a central angle of 11.4592 degrees" left the curve with no angle
+  const re=new RegExp(label+"\\s*(?:ANGLE)?\\s*(?:OF|=|:)?\\s*(\\d{1,3}(?:\\.\\d+)?)\\s*(?:°|DEGREES?|DEG\\.?|-|\\s)\\s*(?:(\\d{1,2})\\s*(?:'|MINUTES?|MIN\\.?|-|\\s))?\\s*(?:(\\d{1,2}(?:\\.\\d+)?)\\s*(?:\"|SECONDS?|SEC\\.?)?)?");
   const m=seg.match(re);
   if(!m)return null;
   return parseFloat(m[1])+(m[2]?parseFloat(m[2])/60:0)+(m[3]?parseFloat(m[3])/3600:0);
@@ -11919,7 +11946,21 @@ function parseDeedText(txt){
       // bearing and radius LENGTH but no arc/delta yet. Park a pending radial
       // curve; the following "along said curve, delta, arc" segment completes it.
       if(radAz!=null && rm==null && am==null && delta==null && !chB){
-        const rlen=seg.match(/DISTANCE\s+OF\s+(\d{1,6}(?:\.\d+)?)/)||(rLen!=null?[null,String(rLen)]:null);
+        // 4.8.29: "N 28 W 67.99 feet to a point on a curve from which the radius bears …,
+        // 614.58 feet" — the course before "to a point on a curve" was dropped with the
+        // segment. It is kept, and the radius length is read from AFTER the radial bearing.
+        const onC=seg.search(/\bTO\s+(?:AN?\s+|THE\s+)?POINT\s+(?:ON|IN)\s+(?:AN?\s+|THE\s+)?(?:NON-?\s*TANGENT\s+)?CURVE\b/);
+        let radPart=seg;
+        if(onC>0){
+          const pre=seg.slice(0,onC);
+          const pbR=_deedParseBearing(pre);
+          if(pbR&&!(pbR.card&&!/\b(?:DUE|NORTH|SOUTH|EAST|WEST)\b/.test(pre))){
+            let pxR=pre; if(!pbR.card)pxR=pre.replace(/\b(N|S|NORTH|SOUTH)\s*\.?\s*\d{1,2}[^EW]{0,24}?(E|W|EAST|WEST)\b/," ");
+            const pdR=_deedParseDistance(pxR);
+            if(pdR){ calls.push({type:"line",_si,_pob:_POBARR,bearing:pbR,dist:pdR.ft,unit:pdR.unit,rawVal:pdR.val,raw:pre.slice(0,140)}); radPart=seg.slice(onC); }
+          }
+        }
+        const rlen=radPart.match(/DISTANCE\s+OF\s+(\d{1,6}(?:\.\d+)?)/)||(rLen!=null?[null,String(rLen)]:null);
         if(rlen){
           window.__pendCurve={radius:parseFloat(rlen[1]),chordB:null,chordD:null,
             concaveAz:null,radialAz:radAz,delta:null,arc:null,_radialEntry:true};
@@ -12108,15 +12149,18 @@ function parseDeedText(txt){
       // all-optional group — ReDoS-safe. Bare intercardinals ("NORTHEAST")
       // and spelled-out numbers are intentionally left to fail LOUDLY as ⚠
       // review rows rather than risk a hot-path regex or a wrong guess.
-      const wre=/\b(NORTH|SOUTH)?(EAST|WEST)ERLY\b(?!\s+(?:SIDE|LINE|R\s*\/?\s*W|RIGHT|MARGIN|BOUNDAR|CORNER|EDGE|FACE))|\b(NORTHERLY|SOUTHERLY)\b/g;
+      // 4.8.29: + a bare point of the compass, "THENCE NORTHEAST 10 POLES" (old deeds), as 45°
+      // — not "the northeast corner / line / quarter"
+      const wre=/\b(NORTH|SOUTH)?(EAST|WEST)ERLY\b(?!\s+(?:SIDE|LINE|R\s*\/?\s*W|RIGHT|MARGIN|BOUNDAR|CORNER|EDGE|FACE))|\b(NORTHERLY|SOUTHERLY)\b|\b(NORTH|SOUTH)(EAST|WEST)\b(?!\s*(?:SIDE|LINE|R\s*\/?\s*W|RIGHT|MARGIN|BOUNDAR|CORNER|EDGE|FACE|QUARTER|1\/4|PART|OF\b|AND\b|,))/g;
       const leadErly=/^\s*(?:NORTH|SOUTH|EAST|WEST){0,2}ERLY\b/.test(seg);
       // "in a [compass] direction" is itself a course marker — the run-verb
       // ("thence") is consumed by the segment splitter, so don't require it
       const inDirection=/\bIN\s+AN?\s+(?:NORTH|SOUTH|EAST|WEST)[A-Z]*\s+DIRECTION\b/.test(seg);
-      if(/\b(RUN|RUNNING|CONTINUE|THENCE)\b/.test(seg)||leadErly||inDirection){
+      const leadPoint=/^\s*(?:\u00a4\s*)?(?:NORTH|SOUTH)(?:EAST|WEST)\s+\d/.test(seg);   // 4.8.29: "NORTHEAST 10 POLES"
+      if(/\b(RUN|RUNNING|CONTINUE|THENCE)\b/.test(seg)||leadErly||inDirection||leadPoint){
         const mw=wre.exec(seg);
         if(mw){
-          const key=(mw[3]||((mw[1]||"")+(mw[2]||""))).replace(/ERLY$/,"");
+          const key=(mw[3]||(mw[4]?mw[4]+mw[5]:((mw[1]||"")+(mw[2]||"")))).replace(/ERLY$/,"");
           wc={index:mw.index,0:mw[0],1:null,2:null,_key:key};
         }
       }
