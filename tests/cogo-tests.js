@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.26 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.27 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -398,6 +398,47 @@ console.log('— 4.8.26: area labels keep their curves through Rotate / Translat
     _areaLabels=[{E:5030,N:5070,label:"0.1148 ac",ptNums:[1,2,3],u:"ft",arcSigs:[{type:"arc",cx:5000,cy:5000,R:100}]}];
     _recomputeAreaLabels();return _areaLabels[0].label;})()`);
   t('a label left behind by an older version finds its arc again', old===q, old);
+}
+
+console.log('— 4.8.27: stations, NGS cards, XML exports and CSV records —');
+{
+  const a=boot();
+  const st=J(a,`(function(){units="ft";const f=[1299.999,150.996,99.995,1250,-0.6].map(_fmtSta);units="m";f.push(_fmtSta(0.9999));return JSON.stringify(f);})()`);
+  t('stations round as a whole: 1299.999 → 13+00.00', st[0]==="13+00.00", st);
+  t('150.996 → 1+51.00, 99.995 → 1+00.00', st[1]==="1+51.00"&&st[2]==="1+00.00", st);
+  t('negative and metric stations', st[3]==="12+50.00"&&st[4]==="-0+00.60"&&st[5]==="0+001.00", st);
+
+  const P='<img src=x onerror=PWN>';
+  const ng=J(a,`(function(){${HTMLREC}const P=${JSON.stringify(P)};
+    const z=_SPC_ZONES.find(z=>/AL East/.test(z.name)); const f=_projForward(34,-86,z); _setAnchor(34,-86,z,f.E*_m2u(),f.N*_m2u());
+    _ngsSave=function(){};
+    _ngsCard({pid:P,name:P,lat:34.001,lon:-86.001,cond:P,condDate:P,posDatum:P,posOrder:P,monType:P,stamping:P,setting:P,stability:P,spcZone:P,spcN:P,spcE:P,toReach:P});
+    return JSON.stringify(window.__html.filter(h=>h.indexOf(P)>=0).length);})()`);
+  t('NGS card escapes every field', ng===0, ng);
+
+  const xml=J(a,`(function(){requirePro=function(){return true};showResult=function(){};const got={};
+    _deliverFile=function(b,name){got[name.split(".").pop()]=b;};
+    Blob=function(p){this.t=p.join("");};
+    jobName="Smith--Lot 4 & <Co>";units="ft";
+    points=[{Point:1,Northing:5000,Easting:5000,Elevation:0,Type:"Setup",Flag:"",Description:"IR & CAP \\u0001 (FOUND)"},
+            {Point:2,Northing:5100,Easting:5000,Elevation:0,Type:"Shot",Flag:"",Description:"PK",From:1}];
+    plotConnections=[{from:1,to:2,style:"solid"}];
+    const z=_SPC_ZONES.find(z=>/AL East/.test(z.name)); const f=_projForward(34,-86,z); _setAnchor(34,-86,z,f.E*_m2u(),f.N*_m2u());
+    exportSVG();exportKML();exportLandXML();
+    const out={};for(const k in got){const t=got[k].t;out[k]={ctl:/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]/.test(t),dashComment:/<!--(?:(?!-->)[\\s\\S])*--(?!>)/.test(t)};}
+    return JSON.stringify(out);})()`);
+  t('SVG, KML and LandXML carry no control characters', xml&&xml.svg&&!xml.svg.ctl&&!xml.kml.ctl&&!xml.xml.ctl, xml);
+  t('SVG comment has no "--" from the job name', xml&&xml.svg&&!xml.svg.dashComment, xml);
+
+  const rt=J(a,`(function(){units="ft";showResult=function(){};confirmDialog=function(m,cb){cb(true)};
+    points=[{Point:1,Northing:5000,Easting:5000,Elevation:0,Type:"KML",Flag:"",Description:"OLD FENCE\\nNORTH SIDE"},
+            {Point:2,Northing:5100,Easting:5000,Elevation:0,Type:"Shot",Flag:"",Description:"5/8\\" IR, CAP",From:1}];
+    plotConnections=[];const csv=_buildCSV();_jobFileAsNew=true;_parseCSV(csv,"copy.csv");
+    return JSON.stringify(points.map(p=>[p.Point,p.Type,p.Description]));})()`);
+  t('a description with a line break survives the CSV copy', rt&&rt[0]&&rt[0][1]==="KML"&&rt[0][2]==="OLD FENCE\nNORTH SIDE", rt);
+  t('and so does one with an inch mark and a comma', rt&&rt[1]&&rt[1][2]==='5/8" IR, CAP', rt);
+  const sp=J(a,`JSON.stringify(_splitCSVLine('1,1000,500,10,5/8" IR,EXTRA'))`);
+  t('an unquoted 5/8" IR does not swallow the next field', sp&&sp.length===6&&sp[4]==='5/8" IR'&&sp[5]==="EXTRA", sp);
 }
 
 (async()=>{

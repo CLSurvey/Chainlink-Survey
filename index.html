@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.26">
+<meta name="application-name" content="ChainLink-v4.8.27">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.26</title>
+<title>ChainLink Survey v4.8.27</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.26";
+const APP_VERSION = "4.8.27";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -3495,7 +3495,9 @@ async function exportDXF(){
 }
 
 function _xmlEsc(s){
-  return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&apos;");
+  // 4.8.27: control characters (pasted or OCR'd text) are not allowed in XML at
+  // all — one in a description made the whole KML / LandXML / SVG unreadable
+  return String(s==null?"":s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&apos;");
 }
 
 function exportLandXML(){
@@ -3730,10 +3732,11 @@ function exportSVG(){
   const fs=Math.max(w,h)/100;   // label size scales with the survey
   const sw=(fs/9).toFixed(5);   // stroke width
   const dotR=(fs/4).toFixed(5);
-  const esc=s=>String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const esc=_xmlEsc;   // 4.8.27: the shared escaper — it also drops control characters
   let s=`<?xml version="1.0" encoding="UTF-8"?>\n`;
   s+=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w.toFixed(4)} ${h.toFixed(4)}">\n`;
-  s+=`<!-- ChainLink v${APP_VERSION} · ${esc(jobName)} · 1 SVG unit = 1 ${units} -->\n`;
+  // 4.8.27: "--" is not allowed inside an XML comment — a job named "Smith--Lot 4" made the whole SVG unreadable
+  s+=`<!-- ChainLink v${APP_VERSION} · ${esc(String(jobName||"")).replace(/-{2,}/g,m=>m.split("").join(" "))} · 1 SVG unit = 1 ${units} -->\n`;
   // Linework
   s+=`<g fill="none" stroke="#000" stroke-width="${sw}">\n`;
   plotConnections.forEach(c=>{
@@ -4607,25 +4610,49 @@ function _showColumnMapper(headers,hasHeader,cb){
 // plain unquoted lines split identically to the old behavior.
 function _splitCSVLine(l){
   if(l.indexOf('"')<0) return l.split(',');
-  const out=[]; let cur="",inQ=false;
+  // 4.8.27: a quote opens a quoted field only at the START of a field. An
+  // unquoted 5/8" IR (common from other software) used to swallow the commas after it.
+  const out=[]; let cur="",inQ=false,start=true;
   for(let i=0;i<l.length;i++){
     const c=l[i];
     if(inQ){
       if(c==='"'){ if(l[i+1]==='"'){cur+='"';i++;} else inQ=false; }
       else cur+=c;
     } else {
-      if(c==='"') inQ=true;
-      else if(c===',' ){out.push(cur);cur="";}
-      else cur+=c;
+      if(c==='"'&&start){ inQ=true; start=false; }
+      else if(c===','){out.push(cur);cur="";start=true;}
+      else { cur+=c; start=false; }
     }
   }
   out.push(cur);
   return out;
 }
+/* 4.8.27: CSV records, not lines. A quoted field may hold a line break (a
+   multi-line KML name), and splitting on "\n" first cut that point's row in
+   two — its description was truncated and its type and flag lost on re-load.
+   "#" lines (the #CHAINLINK meta) are taken whole. */
+function _csvRecords(text){
+  const out=[], n=text.length; let i=0;
+  while(i<n){
+    if(text[i]==="#"){ let j=text.indexOf("\n",i); if(j<0)j=n; out.push(text.slice(i,j).replace(/\r$/,"")); i=j+1; continue; }
+    const st=i; let inQ=false, start=true;
+    while(i<n){
+      const c=text[i];
+      if(inQ){ if(c==='"'){ if(text[i+1]==='"'){i+=2;continue;} inQ=false; } i++; continue; }
+      if(c==='"'&&start){ inQ=true; start=false; i++; continue; }
+      if(c===","){ start=true; i++; continue; }
+      if(c==="\n") break;
+      if(c!=="\r") start=false;
+      i++;
+    }
+    out.push(text.slice(st,i).replace(/\r$/,"")); i++;
+  }
+  return out;
+}
 
 function _doParseCSV(text,fname,colMap,embeddedMeta){
   try{
-    const allLines=text.split('\n');
+    const allLines=_csvRecords(String(text).replace(/^\uFEFF/,""));   // 4.8.27
     let headerSkipped=false;
     const lines=allLines.filter(l=>{
       if(!l.trim()||l.startsWith("#")) return false;
@@ -5032,10 +5059,12 @@ function _plTotalLen(pl){
 // Station display: ft → 1+00 per 100; m → 1+000 per 1000.
 function _fmtSta(d){
   const base=units==="ft"?100:1000, pad=units==="ft"?2:3;
-  const neg=d<0; d=Math.abs(d);
-  const big=Math.floor(d/base), rest=d-big*base;
-  return (neg?"-":"")+big+"+"+String(Math.floor(rest)).padStart(pad,"0")+
-         (rest%1).toFixed(2).slice(1);
+  // 4.8.27: rounded to the hundredth FIRST — the whole and the fraction were
+  // rounded apart, so 1299.999 showed 12+99.00 (not 13+00.00), 150.996 1+50.00
+  const neg=d<0; d=Math.round(Math.abs(d)*100)/100; const _neg=neg&&d>0;
+  const big=Math.floor(d/base+1e-9), rest=Math.round((d-big*base)*100)/100;
+  return (_neg?"-":"")+big+"+"+String(Math.floor(rest+1e-9)).padStart(pad,"0")+
+         (rest-Math.floor(rest+1e-9)).toFixed(2).slice(1);
 }
 function _parseSta(str){
   if(str==null)return NaN;
@@ -15803,31 +15832,32 @@ function _ngsCard(m){
   openModal((modal,close)=>{
     const cls=_ngsCondClass(m);
     const stat=m.destroyed?"DESTROYED":(m.cond?(m.cond+" ("+(m.condDate||"?")+")"):"status not fetched yet");
+    // 4.8.27: every field escaped — NGS text comes from outside, and travels in job files
     modal.innerHTML="<h2>🔺 "+_esc(m.name||m.pid)+"</h2>"+
       "<div class='result-box'>"+
-      "<span class='lbl'>PID:</span> <span class='val'>"+m.pid+"</span><br>"+
-      "<span class='lbl'>Status:</span> <span class='val'>"+stat+"</span><br>"+
-      "<span class='lbl'>Datum:</span> <span class='val'>"+(m.posDatum||"—")+(m.posOrder?" (order "+m.posOrder+")":"")+"</span><br>"+
+      "<span class='lbl'>PID:</span> <span class='val'>"+_esc(m.pid)+"</span><br>"+
+      "<span class='lbl'>Status:</span> <span class='val'>"+_esc(stat)+"</span><br>"+
+      "<span class='lbl'>Datum:</span> <span class='val'>"+_esc(m.posDatum||"—")+(m.posOrder?" (order "+_esc(m.posOrder)+")":"")+"</span><br>"+
       (m.orthoHt&&isFinite(parseFloat(m.orthoHt))?(function(){
         const hM=parseFloat(m.orthoHt),hF=hM*3937/1200;
         return units==="m"
           ?"<span class='lbl'>Elev (NAVD88):</span> <span class='val'>"+hM.toFixed(2)+" m ("+hF.toFixed(2)+" ft)</span><br>"
           :"<span class='lbl'>Elev (NAVD88):</span> <span class='val'>"+hF.toFixed(2)+" ft ("+hM.toFixed(2)+" m)</span><br>";
       })():"")+
-      (m.monType?"<span class='lbl'>Monument:</span> <span class='val'>"+m.monType+(m.stamping?" — stamped "+m.stamping:"")+"</span><br>":"")+
-      (m.setting?"<span class='lbl'>Setting:</span> <span class='val'>"+m.setting+(m.stability?" (stability "+m.stability+")":"")+"</span><br>":"")+
+      (m.monType?"<span class='lbl'>Monument:</span> <span class='val'>"+_esc(m.monType)+(m.stamping?" — stamped "+_esc(m.stamping):"")+"</span><br>":"")+
+      (m.setting?"<span class='lbl'>Setting:</span> <span class='val'>"+_esc(m.setting)+(m.stability?" (stability "+_esc(m.stability)+")":"")+"</span><br>":"")+
       (function(){
         // Published-adopted: one coordinate, stated once — job-grid units
         // as the headline, metric SPC as the parenthetical. Otherwise both
         // lines appear because their disagreement is the information.
         if(m.src==="published")
           return "<span class='lbl'>Coordinates (published NGS · "+units+", job grid):</span> <span class='val'>N "+m.N.toFixed(2)+"  E "+m.E.toFixed(2)+"</span><br>"+
-                 "<span class='lbl'></span> <span class='val' style='opacity:.75'>(SPC "+m.spcZone+": N "+m.spcN+"  E "+m.spcE+" m)</span><br>";
+                 "<span class='lbl'></span> <span class='val' style='opacity:.75'>(SPC "+_esc(m.spcZone)+": N "+_esc(m.spcN)+"  E "+_esc(m.spcE)+" m)</span><br>";
         let out="";
         if(m.spcZone){
           const nM=parseFloat(m.spcN),eM=parseFloat(m.spcE),F=3937/1200;
           const conv=(isFinite(nM)&&isFinite(eM))?"<br><span class='lbl'></span> <span class='val'>= N "+(nM*F).toFixed(2)+"  E "+(eM*F).toFixed(2)+" (US survey ft)</span>":"";
-          out+="<span class='lbl'>SPC "+m.spcZone+" (published, meters):</span> <span class='val'>N "+m.spcN+"  E "+m.spcE+"</span>"+conv+"<br>";
+          out+="<span class='lbl'>SPC "+_esc(m.spcZone)+" (published, meters):</span> <span class='val'>N "+_esc(m.spcN)+"  E "+_esc(m.spcE)+"</span>"+conv+"<br>";
         }
         out+="<span class='lbl'>Job coords ("+units+", this job's grid):</span> <span class='val'>N "+m.N.toFixed(2)+"  E "+m.E.toFixed(2)+"</span><br>";
         return out;
@@ -15836,10 +15866,10 @@ function _ngsCard(m){
         if(m.src==="published")return "<span class='lbl'>Source:</span> <span class='val'>PUBLISHED NGS coordinate in job units — RTK-ready"+((typeof _jobZoneDelta==="number"&&_jobZoneDelta>2)?" · note: imagery/GPS-anchor sits ~"+_jobZoneDelta.toFixed(0)+" "+units+" off true grid here (does not affect this coordinate)":"")+"</span>";
         if(m.src==="projected")return "<span class='lbl'>Source:</span> <span class='val'>projected from mark lat/lon (published SPC unavailable or different zone)</span>";
         const jz=(typeof _jobZone==="function")?_jobZone():null;
-        return "<span class='lbl'>Source:</span> <span class='val'>anchor-relative approximation — job grid is not a proven SPC/UTM zone"+((geoAnchor&&geoAnchor.zoneName)?" (anchor zoneName: "+geoAnchor.zoneName+")":"")+"</span>";
+        return "<span class='lbl'>Source:</span> <span class='val'>anchor-relative approximation — job grid is not a proven SPC/UTM zone"+((geoAnchor&&geoAnchor.zoneName)?" (anchor zoneName: "+_esc(geoAnchor.zoneName)+")":"")+"</span>";
       })()+
       "</div>"+
-      (m.toReach?"<p class='info' style='font-size:.84em'><b>To reach:</b> "+m.toReach+"</p>":"");
+      (m.toReach?"<p class='info' style='font-size:.84em'><b>To reach:</b> "+_esc(m.toReach)+"</p>":"");
     const mk=(t,cls2,fn)=>{const b=document.createElement("button");b.className="btn "+cls2;b.textContent=t;b.onclick=fn;modal.appendChild(b)};
     if(!m.toReach&&!m.destroyed){
       const fb=document.createElement("button");fb.className="btn ok";fb.textContent="📄 Fetch walking directions";
