@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.24">
+<meta name="application-name" content="ChainLink-v4.8.25">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.24</title>
+<title>ChainLink Survey v4.8.25</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.24";
+const APP_VERSION = "4.8.25";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -1950,6 +1950,36 @@ function _jobIndex(){
 }
 function _jobIndexSet(list){ return _lsSet("cl_jobs", JSON.stringify(list||[]))!==false; }
 function _jobBlobKey(id){ return "cl_job_"+id; }
+/* 4.8.25: TWO OPEN COPIES. Each copy of the app (installed app + a browser
+   tab, or the app opened twice) keeps the job in its own memory and saved the
+   whole job on every change, so the copy that saved last silently erased the
+   other's shots. Every save now stamps a revision; a copy that sees a revision
+   it did not write reloads the job instead of overwriting it — at once when the
+   other copy saves (storage event), when it comes back to the screen, and as a
+   last check before it saves. */
+const _instanceId=Math.random().toString(36).slice(2,10);
+let _jobRevSeen=null, _jobRevN=0;
+function _jobRevKey(id){ return "cl_jobrev_"+id; }
+function _jobStale(){
+  if(!_activeJobId||_jobPendingNew||!_jobRamLive) return false;
+  const cur=_lsGet(_jobRevKey(_activeJobId));
+  return cur!=null && cur!==_jobRevSeen;
+}
+function _jobReloadFromStorage(why){
+  let blob=null;
+  try{ blob=JSON.parse(localStorage.getItem(_jobBlobKey(_activeJobId))||"null"); }catch(e){}
+  if(!blob) return false;
+  _jobApply(blob);
+  try{ updateStatus(); plotPoints(); }catch(e){}
+  try{ _notify(why==="save"
+    ? "This job was changed in another open copy of ChainLink, so that version is loaded here. Your last change in this window was NOT saved — redo it, and close the other copy."
+    : "This job was just changed in another open copy of ChainLink — the latest version is loaded here."); }catch(e){}
+  return true;
+}
+window.addEventListener("storage",e=>{
+  try{ if(_activeJobId&&_jobRamLive&&e.key===_jobRevKey(_activeJobId)&&e.newValue&&e.newValue!==_jobRevSeen) _jobReloadFromStorage("other"); }catch(x){}
+});
+document.addEventListener("visibilitychange",()=>{ try{ if(!document.hidden&&_jobStale()) _jobReloadFromStorage("other"); }catch(e){} });
 /* 4.8.14: the Job Manager list is a quick-select list. Taking a job off it hides
    the job and nothing else — the job, its anchor, imagery and undo history all
    stay saved. Hidden ids are kept apart from the index so a save never undoes it. */
@@ -2004,6 +2034,8 @@ function _jobWriteBlob(blob){
   if(!_jobIndexSet(idx)) return false;
   if(_lsSet("cl_activeJob", blob.id)===false) return false;
   _activeJobId=blob.id;
+  const rev=_instanceId+":"+Date.now()+":"+(++_jobRevN);
+  if(_lsSet(_jobRevKey(blob.id),rev)!==false) _jobRevSeen=rev;   // 4.8.25
   return true;
 }
 function _jobCapture(){
@@ -2053,7 +2085,7 @@ function _jobApply(blob){
   if(typeof _areaLabels!=="undefined") _areaLabels=Array.isArray(blob.areaLabels)?blob.areaLabels:[];
   jobName=blob.name||"survey";
   units=blob.units||"ft";
-  surveyMode=blob.surveyMode||"2D";
+  surveyMode=blob.surveyMode==="3D"?"3D":"2D";
   distMode=blob.distMode||"SD";
   prismConstant=typeof blob.prismConstant==="number"?blob.prismConstant:0;
   combinedScaleFactor=blob.combinedScaleFactor>0?blob.combinedScaleFactor:1;
@@ -2089,6 +2121,7 @@ function _jobApply(blob){
   if(typeof blob.ppmValue==="number") _ppmValue=blob.ppmValue;
   if(typeof blob.atmTempC==="number") _atmTempC=blob.atmTempC;
   if(typeof blob.atmPressHPa==="number") _atmPressHPa=blob.atmPressHPa;
+  _sanitizeJobData();   // 4.8.25
   const occ=blob.occupied;
   currentPoint=(occ!=null&&points.find(p=>p.Point===occ))||points[0]||null;
   orientationChosen=points.length>0||!!(typeof geoAnchor!=="undefined"&&geoAnchor);
@@ -2097,11 +2130,46 @@ function _jobApply(blob){
   selectedPoint=null; selectedConn=null;
   _activeJobId=blob.id||_activeJobId;
   _jobRamLive=true;
+  _jobRevSeen=_lsGet(_jobRevKey(_activeJobId));   // 4.8.25: the revision this copy now holds
   _undoRestore(_activeJobId);   // 4.8.10: bring this job's undo history back
   try{ _anchorAudit("open"); }catch(e){}
 }
+/* 4.8.25: a job can arrive from a shared CSV copy. Point numbers and
+   coordinates are made numbers, text fields text, and connections are checked
+   — a file could put markup where the app expects a number and have it shown
+   as part of a screen. Clean data passes through unchanged. */
+function _sanitizeJobData(){
+  const num=v=>{if(v===null||v===undefined||v==="")return null;const n=Number(v);return isFinite(n)?n:null;};
+  const txt=v=>v==null?v:(typeof v==="object"?JSON.stringify(v):String(v));
+  points=(Array.isArray(points)?points:[]).map(p=>{
+    if(!p||typeof p!=="object")return null;
+    const P=num(p.Point),N=num(p.Northing),E=num(p.Easting);
+    if(P===null||N===null||E===null)return null;
+    p.Point=P;p.Northing=N;p.Easting=E;
+    const Z=num(p.Elevation);p.Elevation=Z===null?0:Z;
+    ["Description","Type","Flag","InstReading","RawAz","TrueAz","ZenithAngle","HzMode"].forEach(k=>{if(p[k]!=null)p[k]=txt(p[k]);});
+    ["From","bsPt","BSPt"].forEach(k=>{if(p[k]!=null){const v=num(p[k]);if(v===null)delete p[k];else p[k]=v;}});
+    ["HorizDist","SlopeDist","IH","TH","ih","LatOffset","VertOffset","BSAz","bsAz","kmlBatch"].forEach(k=>{if(p[k]!=null&&typeof p[k]!=="number"){const v=num(p[k]);if(v===null)delete p[k];else p[k]=v;}});
+    return p;
+  }).filter(Boolean);
+  plotConnections=(Array.isArray(plotConnections)?plotConnections:[]).filter(c=>{
+    if(!c||typeof c!=="object")return false;
+    if(c.style!=="solid"&&c.style!=="dashed"&&c.style!=="none")c.style="solid";
+    if(c.type==="arc"){
+      return ["centerE","centerN","R","startAngle","endAngle"].every(k=>{const v=num(c[k]);if(v===null)return false;c[k]=v;return true;});
+    }
+    if(c.type==="spiral")return true;
+    const f=num(c.from),t=num(c.to);
+    if(f===null||t===null)return false;
+    c.from=f;c.to=t;return true;
+  });
+  if(typeof _polylines!=="undefined"&&Array.isArray(_polylines))
+    _polylines.forEach(pl=>{if(pl&&pl.name!=null)pl.name=txt(pl.name);});
+}
 function _jobCommitActive(){
   if(!_jobRamLive || !_activeJobId) return true;
+  if(_jobStale()) return true;   // 4.8.25: another copy saved a newer version — don't write over it
+  _autoSaveFlush();              // 4.8.25: the folder copy gets this job's last change before a switch
   const blob=_jobCapture();
   blob.id=_activeJobId;
   return _jobWriteBlob(blob);
@@ -2190,7 +2258,7 @@ function _jobDelete(id,after){
   // 4.8.14: only reached from All saved jobs → Delete permanently
   confirmDialog("Delete “"+safe+"” permanently? Its points, lines, deed and undo history are removed from this phone. The CSV copy in your save folder is not touched — load it again and its imagery anchor comes back. This cannot be undone.", yes=>{
     if(!yes){ if(after)after(); return; }
-    _lsRemove(_jobBlobKey(id)); _undoDrop(id); _jobUnhide(id);
+    _lsRemove(_jobBlobKey(id)); _lsRemove(_jobRevKey(id)); _undoDrop(id); _jobUnhide(id);
     _jobIndexSet(_jobIndex().filter(j=>j.id!==id));
     if(_activeJobId===id){
       _activeJobId=null; _jobRamLive=false; _lsRemove("cl_activeJob");
@@ -2361,6 +2429,8 @@ function _startNewJob(jn,N,E,Z,deferSetup,noStart){
   undoStack=[];_snapshots=[];_redoStack=[];pointCounter=noStart?1:2;plotConnections=[];currentPoint=noStart?null:points[0];
   _polylines=[];
   recentShots=[];tempGeom=[];tempIntersections=[];_areaLabels=[];geoAnchor=null;anchorSetAside=null;satOn=false;satRotNudge=0;stopLiveGps();_deedPlot=null;
+  // 4.8.25: NGS marks belong to a job — a new one inherited the last job's, in the last job's grid
+  if(typeof _ngsMarks!=="undefined") _ngsMarks=[];
   jobName=jn;
   saveData();
   updateStatus();plotPoints();
@@ -2462,6 +2532,8 @@ function _defaultState() {
 }
 
 function saveData() {
+  // 4.8.25: another open copy saved this job since we last did — load theirs, don't erase it
+  if(_jobStale()){ _jobReloadFromStorage("save"); return; }
   // 4.7.20: one job write only — blob is source of truth.
   // Do not mirror the whole job into legacy cl_points/cl_deedPlot/etc on every shot
   // (that tripled storage and JSON work). Global UI prefs stay small keys.
@@ -2488,10 +2560,33 @@ function _autoSaveToFile(){
     return;
   }
   clearTimeout(_autoSaveTimer);
-  _autoSaveTimer = setTimeout(async ()=>{
+  _autoSaveTimer = setTimeout(_autoSaveWrite, 1500); // 1.5s debounce
+}
+/* 4.8.25: the folder copy's file name. Two jobs whose names clean up the same
+   ("Smith" twice, "Lot 1" / "Lot_1", every unnamed "survey") wrote ONE file and
+   overwrote each other's copy. A name another job also cleans up to gets this
+   job's id on the end. */
+function _csvCopyBase(name){ return String(name||"survey").replace(/[^a-zA-Z0-9_-]/g,"_"); }
+function _csvCopyName(){
+  const base=_csvCopyBase(jobName);
+  let clash=false;
+  try{ clash=_jobIndex().some(j=>j&&j.id!==_activeJobId&&_csvCopyBase(j.name)===base); }catch(e){}
+  return base+(clash&&_activeJobId?"_"+String(_activeJobId).slice(-6):"")+".csv";
+}
+// 4.8.25: a change made in the last 1.5 s before switching jobs never reached
+// the old job's copy — the switch cancelled the timer. Write it now.
+function _autoSaveFlush(){
+  if(!_autoSaveTimer||!_dirHandle) return;
+  clearTimeout(_autoSaveTimer); _autoSaveTimer=null;
+  _autoSaveWrite();
+}
+async function _autoSaveWrite(){
+    _autoSaveTimer=null;
+    if(!_dirHandle) return;
     try{
+      // built before the first await, so it is THIS job's data even if a switch follows
       const csv = _buildCSV();
-      const fname = jobName.replace(/[^a-zA-Z0-9_-]/g,"_")+".csv";
+      const fname = _csvCopyName();
       const fh = await _dirHandle.getFileHandle(fname,{create:true});
       const w  = await fh.createWritable();
       await w.write(csv); await w.close();
@@ -2505,7 +2600,6 @@ function _autoSaveToFile(){
       if(e&&e.name==="NotAllowedError"){ _dirSaved=_dirHandle||_dirSaved; _dirHandle=null; }
       _folderBanner("Couldn't write the CSV copy to \u201c"+nm+"\u201d — tap Resume");
     }
-  }, 1500); // 1.5s debounce
 }
 
 
@@ -2986,8 +3080,11 @@ function closeAllModals(){
 /* ── 6. INPUT WIDGETS ──────────────────────────────────────────── */
 function calculatorInput(label,defaultVal,cb){
   openModal((modal,close)=>{
-    modal.innerHTML=`<h2>Input</h2><div class="input-label">${label}</div><div class="disp-input" id="calcDisp">${defaultVal||""}</div>`;
+    // 4.8.25: label and value go in as TEXT. The value was written as HTML and
+    // read back with textContent, so "<CAP>" vanished and markup ran.
+    modal.innerHTML=`<h2>Input</h2><div class="input-label">${_esc(label)}</div><div class="disp-input" id="calcDisp"></div>`;
     const disp=()=>modal.querySelector("#calcDisp"); // was missing — caused silent failures
+    disp().textContent=defaultVal==null?"":String(defaultVal);
     let fresh = !!defaultVal;
     const grid=document.createElement("div"); grid.className="calc-grid calc-grid4";
     const digit=k=>{
@@ -3114,8 +3211,11 @@ function bearingInput(label, defaultVal, cb){
 
 function alphaInput(label,defaultVal,cb){
   openModal((modal,close)=>{
-    modal.innerHTML=`<h2>Text Input</h2><div class="input-label">${label}</div><div class="disp-input" id="alphaDisp" style="text-align:left;font-size:1em;min-height:2.4em">${defaultVal||""}</div>`;
+    // 4.8.25: label and value go in as TEXT — a description was written as HTML
+    // and read back with textContent: "PK <CAP>" came back "PK ", and markup ran
+    modal.innerHTML=`<h2>Text Input</h2><div class="input-label">${_esc(label)}</div><div class="disp-input" id="alphaDisp" style="text-align:left;font-size:1em;min-height:2.4em"></div>`;
     const disp=()=>modal.querySelector("#alphaDisp");
+    disp().textContent=defaultVal==null?"":String(defaultVal);
     // 4.8.7: ⌨ swaps the A–Z pad for the phone's own keyboard. The choice is
     // remembered; the sheet moves to the top so the keyboard can't cover it.
     let sysInp=null;
@@ -3692,7 +3792,7 @@ function exportKML(){
   _deliverFile(blob,(jobName||"survey")+".kml");
   showResult("✓ KML Exported",[
     {lbl:"Points:",val:String(points.length)},
-    {lbl:"Datum:",val:"WGS84 via "+geoAnchor.zoneName+" anchor"},
+    {lbl:"Datum:",val:"WGS84 via "+_esc(geoAnchor.zoneName)+" anchor"},
     {lbl:"Note:",val:"arcs export as densified curves (2° steps)"}]);
 }
 function exportGeoJSON(){
@@ -3931,12 +4031,12 @@ function _importDXFText(text,fname,_gateOk){
     const newPts=points.length-before;
     saveData();
     const skNames=Object.keys(skipped);
-    showResult("\u2713 DXF Imported — "+fname,[
+    showResult("\u2713 DXF Imported — "+_esc(fname),[
       {lbl:"New Points:",val:String(newPts)+(nPts?" ("+nPts+" POINT entities)":"")},
       {lbl:"Lines:",val:String(nLines)},
       {lbl:"Arcs:",val:String(nArcs)},
       {lbl:"Polylines:",val:String(nPl)},
-      ...(skNames.length?[{lbl:"Skipped:",val:skNames.map(k=>k+"\u00d7"+skipped[k]).join(", ")}]:[]),
+      ...(skNames.length?[{lbl:"Skipped:",val:_esc(skNames.map(k=>k+"\u00d7"+skipped[k]).join(", "))}]:[]),
     ]);
   }
 }
@@ -4094,6 +4194,12 @@ function importKML(){
 }
 function _kmlDoImport(lines,pts,tol,fname,mkPts){
   _takeSnapshot("Import KML");
+  // 4.8.25: continue after the batches already in the job. The counter restarted
+  // at 1 whenever the app opened, so a new import joined an old one's batch and
+  // "shift this import" dragged both.
+  const _usedB=[...(points||[]).map(p=>p&&p.kmlBatch),...(_polylines||[]).map(pl=>pl&&pl.kmlBatch)]
+    .reduce((m,n)=>(typeof n==="number"&&isFinite(n)&&n>m)?n:m,0);
+  if(_kmlBatchSeq<=_usedB) _kmlBatchSeq=_usedB+1;
   const batch=_kmlBatchSeq++;
   const src=(fname||"KML").replace(/\.kml$/i,"");
   let nLines=0,nPts=0,vIn=0,vOut=0,dropped=0;
@@ -4183,7 +4289,7 @@ function _importLandXMLText(text,fname,_gateOk){
       added++;
     }
     saveData();
-    showResult("\u2713 LandXML Imported — "+fname,[
+    showResult("\u2713 LandXML Imported — "+_esc(fname),[
       {lbl:"Points Added:",val:String(added)},
       ...(renumbered?[{lbl:"Renumbered:",val:renumbered+" (number conflicts)"}]:[]),
       ...(skippedBad?[{lbl:"Skipped:",val:skippedBad+" (bad coordinates)"}]:[]),
@@ -4350,7 +4456,7 @@ async function saveToFile(){
         const w=await fh.createWritable();
         await w.write(csv); await w.close();
         showResult("✓ Saved",[
-          {lbl:"File:",    val:fname},
+          {lbl:"File:",    val:_esc(fname)},
           {lbl:"Points:",  val:String(points.length)},
           {lbl:"Lines:",   val:String(plotConnections.length)},
           {lbl:"Units:",   val:units},
@@ -4541,7 +4647,8 @@ function _doParseCSV(text,fname,colMap,embeddedMeta){
       if(colMap._native){
         rec.Type=(p[colMap.type]||"").trim()||"Import";
         rec.Flag=(p[colMap.flag]||"").trim();
-        if(rawMap[pt]) Object.assign(rec,rawMap[pt]); // restore raw observation data
+        // restore raw observation data — 4.8.25: never over the core fields
+        if(rawMap[pt]&&typeof rawMap[pt]==="object") Object.keys(rawMap[pt]).forEach(k=>{if(!_CSV_CORE.includes(k))rec[k]=rawMap[pt][k];});
       }
       return rec;
     }).filter(Boolean);
@@ -4568,9 +4675,10 @@ function _doParseCSV(text,fname,colMap,embeddedMeta){
     if(embeddedMeta){
       plotConnections=embeddedMeta.connections||[];
       _polylines=embeddedMeta.polylines||[];
-      surveyMode=embeddedMeta.surveyMode||"2D";
-      units=embeddedMeta.units||"ft";
+      surveyMode=embeddedMeta.surveyMode==="3D"?"3D":"2D";
+      units=embeddedMeta.units==="m"?"m":"ft";
     } else {plotConnections=[];_polylines=[];}
+    _sanitizeJobData();   // 4.8.25
     // 4.8.14: what belongs to a place comes from the file or not at all — never from the
     // job that was open before (that is how imagery landed hundreds of miles away)
     {
@@ -7054,7 +7162,7 @@ function pointListMenu(){
 function _pointDetail(p){
   openModal((modal,close)=>{
     function render(){
-      modal.innerHTML="<h2 style='font-size:.85em'>#"+p.Point+" — "+_esc(p.Description||"no desc")+"</h2>";
+      modal.innerHTML="<h2 style='font-size:.85em'>#"+_esc(p.Point)+" — "+_esc(p.Description||"no desc")+"</h2>";
 
       // Computed coords
       const box=document.createElement("div"); box.className="result-box";
@@ -7062,12 +7170,12 @@ function _pointDetail(p){
         "<span class='lbl'>N:</span>&nbsp;<span class='val'>"+p.Northing.toFixed(4)+"</span>&nbsp;&nbsp;"+
         "<span class='lbl'>E:</span>&nbsp;<span class='val'>"+p.Easting.toFixed(4)+"</span><br>"+
         "<span class='lbl'>Z:</span>&nbsp;<span class='val'>"+(p.Elevation||0).toFixed(4)+"</span>&nbsp;&nbsp;"+
-        "<span class='lbl'>Type:</span>&nbsp;<span class='val'>"+(p.Type||"—")+"</span>";
+        "<span class='lbl'>Type:</span>&nbsp;<span class='val'>"+_esc(p.Type||"—")+"</span>";
       if(p.HorizDist)
         html+="<br><span class='lbl'>HD:</span>&nbsp;<span class='val'>"+Number(p.HorizDist).toFixed(3)+" "+units+"</span>&nbsp;&nbsp;"+
-              "<span class='lbl'>True Az:</span>&nbsp;<span class='val'>"+(p.TrueAz||"—")+"</span>";
+              "<span class='lbl'>True Az:</span>&nbsp;<span class='val'>"+_esc(p.TrueAz||"—")+"</span>";
       if(p.From)
-        html+="<br><span class='lbl'>From occ:</span>&nbsp;<span class='val'>#"+p.From+"</span>";
+        html+="<br><span class='lbl'>From occ:</span>&nbsp;<span class='val'>#"+_esc(p.From)+"</span>";
       box.innerHTML=html; modal.appendChild(box);
 
       // Raw observation
@@ -7075,13 +7183,13 @@ function _pointDetail(p){
         const rawBox=document.createElement("div"); rawBox.className="result-box";
         rawBox.style.cssText="margin-top:4px;border-left-color:var(--accent2)";
         let rh="<span style='font-family:var(--font-ui);font-size:.70em;font-weight:700;color:var(--accent2);letter-spacing:.1em;text-transform:uppercase'>Raw Observation</span><br>";
-        if(p.InstReading) rh+="<span class='lbl'>"+(p.HzMode==="AR"?"Angle right:":"Inst reading:")+"</span>&nbsp;<span class='val'>"+p.InstReading+"</span>"+
-          (p.HzMode==="AR"&&typeof p.BSAz==="number"?"&nbsp;&nbsp;<span class='lbl'>BS:</span>&nbsp;<span class='val'>"+(p.BSPt!=null?"#"+p.BSPt+" · ":"")+_azLbl(p.BSAz)+"</span>":"")+"<br>";
+        if(p.InstReading) rh+="<span class='lbl'>"+(p.HzMode==="AR"?"Angle right:":"Inst reading:")+"</span>&nbsp;<span class='val'>"+_esc(p.InstReading)+"</span>"+
+          (p.HzMode==="AR"&&typeof p.BSAz==="number"?"&nbsp;&nbsp;<span class='lbl'>BS:</span>&nbsp;<span class='val'>"+(p.BSPt!=null?"#"+_esc(p.BSPt)+" · ":"")+_azLbl(p.BSAz)+"</span>":"")+"<br>";
         if(p.SlopeDist)   rh+="<span class='lbl'>Slope dist:</span>&nbsp;<span class='val'>"+Number(p.SlopeDist).toFixed(4)+" "+units+"</span>&nbsp;&nbsp;";
-        if(p.ZenithAngle) rh+="<span class='lbl'>VA:</span>&nbsp;<span class='val'>"+p.ZenithAngle+"</span>";
+        if(p.ZenithAngle) rh+="<span class='lbl'>VA:</span>&nbsp;<span class='val'>"+_esc(p.ZenithAngle)+"</span>";
         if(p.LatOffset||p.VertOffset)
-          rh+="<br><span class='lbl'>Lat off:</span>&nbsp;<span class='val'>"+(p.LatOffset||0)+" "+units+"</span>&nbsp;&nbsp;"+
-              "<span class='lbl'>Vert off:</span>&nbsp;<span class='val'>"+(p.VertOffset||0)+" "+units+"</span>";
+          rh+="<br><span class='lbl'>Lat off:</span>&nbsp;<span class='val'>"+_esc(p.LatOffset||0)+" "+units+"</span>&nbsp;&nbsp;"+
+              "<span class='lbl'>Vert off:</span>&nbsp;<span class='val'>"+_esc(p.VertOffset||0)+" "+units+"</span>";
         rawBox.innerHTML=rh; modal.appendChild(rawBox);
       }
 
@@ -10901,7 +11009,7 @@ function deleteConnection(){
     const tbody=document.createElement("tbody");
     plotConnections.forEach((conn,i)=>{
       const tr=document.createElement("tr");
-      tr.innerHTML=`<td>#${conn.from}</td><td>#${conn.to}</td><td>${conn.style}</td>`;
+      tr.innerHTML=`<td>#${_esc(conn.from)}</td><td>#${_esc(conn.to)}</td><td>${_esc(conn.style)}</td>`;
       const td=document.createElement("td");
       const b=document.createElement("button");b.className="btn danger";b.style.cssText="padding:4px 8px;margin:0";b.textContent="✕";
       b.onclick=()=>{_takeSnapshot("Delete Connection");plotConnections.splice(i,1);saveData();close();deleteConnection()};
@@ -12836,7 +12944,7 @@ function _deedBlunderReport(){
   _deedPlot.figures.forEach(f=>{
     const list=_deedBlunders(f,(_deedPlot.rot||0)+(f.recordRot||0));
     const g=f.computed;
-    rows.push({lbl:"\u2500\u2500 "+(f.name||f.kind)+":",val:g?("closure "+g.closeDist.toFixed(2)+" "+units+(g.precision?"  (1:"+g.precision+")":"")):"not placed"});
+    rows.push({lbl:"\u2500\u2500 "+_esc(f.name||f.kind)+":",val:g?("closure "+g.closeDist.toFixed(2)+" "+units+(g.precision?"  (1:"+g.precision+")":"")):"not placed"});
     if(!list.length)rows.push({lbl:"",val:"no detectable problems"});
     list.forEach(d=>{n++;rows.push({lbl:(d.sev==="error"?"\u26d4":d.sev==="warn"?"\u26a0":"\u2713")+" "+d.code+":",val:_esc(d.msg)+(d.detail?" \u2014 "+_esc(d.detail):"")});});
   });
@@ -16595,7 +16703,7 @@ function satelliteMenu(){
       try{
         const A=geoAnchor;
         rows.push({lbl:"Anchor:",val:A?("lat "+(typeof A.lat)+" "+(A.lat!=null?(+A.lat).toFixed(5):"–")+" · lon "+(A.lon!=null?(+A.lon).toFixed(5):"–")+" · E "+(A.E!=null?(+A.E).toFixed(1):"–")+" · N "+(A.N!=null?(+A.N).toFixed(1):"–")+" · m2u "+(A.m2u||"–")):"NULL"});
-        rows.push({lbl:"zoneName:",val:A?JSON.stringify(A.zoneName):"–"});
+        rows.push({lbl:"zoneName:",val:A?_esc(JSON.stringify(A.zoneName)):"–"});
         const ex=A&&A.zoneName?_SPC_ZONES.find(zz=>zz.name===A.zoneName):null;
         rows.push({lbl:"Exact table match:",val:ex?ex.name:"NONE"});
         if(A&&ex){
@@ -18863,7 +18971,8 @@ function _connectFromPoint(p){
 }
 function _pointContextMenu(p){
   openModal((modal,close)=>{
-    modal.innerHTML=`<h2>📍 Point #${p.Point}</h2>`;
+    modal.innerHTML=`<h2>📍 Point #${_esc(p.Point)}</h2>`;
+    // 4.8.25: every stored field below is escaped — they can come from a shared job file
     // Coord readout
     const box=document.createElement("div");box.className="result-box";
     // Build coord display
@@ -18875,22 +18984,22 @@ function _pointContextMenu(p){
     // Computed shot data
     if(p.HorizDist){
       boxHtml += `<br><span class="lbl">HD:</span>&nbsp;<span class="val">${Number(p.HorizDist).toFixed(3)} ${units}</span>&nbsp;&nbsp;`+
-        `<span class="lbl">True Az:</span>&nbsp;<span class="val">${p.TrueAz||"—"}</span>`;
+        `<span class="lbl">True Az:</span>&nbsp;<span class="val">${_esc(p.TrueAz||"—")}</span>`;
     }
     // Raw instrument data
     if(p.InstReading){
-      boxHtml += `<br><span class="lbl" style="color:var(--muted)">${p.HzMode==="AR"?"Angle right:":"Raw reading:"}</span>&nbsp;<span class="val">${p.InstReading}</span>`;
+      boxHtml += `<br><span class="lbl" style="color:var(--muted)">${p.HzMode==="AR"?"Angle right:":"Raw reading:"}</span>&nbsp;<span class="val">${_esc(p.InstReading)}</span>`;
       if(p.HzMode==="AR"&&typeof p.BSAz==="number")
-        boxHtml += `&nbsp;&nbsp;<span class="lbl" style="color:var(--muted)">BS:</span>&nbsp;<span class="val">${p.BSPt!=null?"#"+p.BSPt+" · ":""}${_azLbl(p.BSAz)}</span>`;
+        boxHtml += `&nbsp;&nbsp;<span class="lbl" style="color:var(--muted)">BS:</span>&nbsp;<span class="val">${p.BSPt!=null?"#"+_esc(p.BSPt)+" · ":""}${_azLbl(p.BSAz)}</span>`;
     }
     if(p.SlopeDist){
       boxHtml += `&nbsp;&nbsp;<span class="lbl" style="color:var(--muted)">SD:</span>&nbsp;<span class="val">${Number(p.SlopeDist).toFixed(3)}</span>`;
     }
     if(p.ZenithAngle){
-      boxHtml += `&nbsp;&nbsp;<span class="lbl" style="color:var(--muted)">VA:</span>&nbsp;<span class="val">${p.ZenithAngle}</span>`;
+      boxHtml += `&nbsp;&nbsp;<span class="lbl" style="color:var(--muted)">VA:</span>&nbsp;<span class="val">${_esc(p.ZenithAngle)}</span>`;
     }
     if(p.From){
-      boxHtml += `<br><span class="lbl" style="color:var(--muted)">From occ:</span>&nbsp;<span class="val">#${p.From}</span>`;
+      boxHtml += `<br><span class="lbl" style="color:var(--muted)">From occ:</span>&nbsp;<span class="val">#${_esc(p.From)}</span>`;
     }
     box.innerHTML = boxHtml;
     modal.appendChild(box);
@@ -19023,7 +19132,7 @@ function _lineContextMenu(conn, connIdx){
   const azBack=((az+180)%360);
 
   openModal((modal,close)=>{
-    modal.innerHTML=`<h2>📏 ${conn._deed?(conn._tie?"Deed tie":"Deed line"):"Line"} #${conn.from} → #${conn.to}</h2>`+(conn._deed?"<p class='info'>Part of the deed record — it follows the deed and can't be deleted here.</p>":"");
+    modal.innerHTML=`<h2>📏 ${conn._deed?(conn._tie?"Deed tie":"Deed line"):"Line"} #${_esc(conn.from)} → #${_esc(conn.to)}</h2>`+(conn._deed?"<p class='info'>Part of the deed record — it follows the deed and can't be deleted here.</p>":"");
     const box=document.createElement("div");box.className="result-box";
     box.innerHTML=
       `<span class="lbl">Dist:</span>&nbsp;<span class="val">${hd.toFixed(3)} ${units}</span><br>`+

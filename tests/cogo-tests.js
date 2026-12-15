@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.24 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.25 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -280,8 +280,112 @@ console.log('— 4.8.24: Correct Shot keeps the CSF off the elevation —');
   t('a reverse-face VA (280°) is folded, not refused', near(r.Z2,r.expZ,1e-3), r);
 }
 
-const v=[...html.matchAll(/APP_VERSION = "([^"]+)"|content="ChainLink-v([^"]+)"|<title>ChainLink Survey v([^<]+)<\/title>/g)].map(m=>m[1]||m[2]||m[3]);
-t('all three version sites agree', v.length===3&&v.every(x=>x===v[0]), v);
+// records every HTML write, so a screen can be checked for raw markup
+const HTMLREC=`window.__html=[];
+  const mkR=()=>{const o={_h:"",classList:{add(){},remove(){},toggle(){},contains(){return false}},style:{},dataset:{},
+    appendChild(c){return c},removeChild(){},remove(){},setAttribute(){},getAttribute(){return null},addEventListener(){},
+    querySelector(){return mkR()},querySelectorAll(){return []},focus(){},
+    set innerHTML(v){this._h=v;window.__html.push(String(v));},get innerHTML(){return this._h}};return o;};
+  const odR=document; document=new Proxy({},{get:(t,k)=>(k==='createElement'||k==='getElementById'||k==='querySelector')?()=>mkR():odR[k],set:()=>true});`;
+const PAY='<img src=x onerror=PWN>';
 
-console.log('\n'+pass+' passed, '+fail+' failed');
-process.exit(fail?1:0);
+console.log('— 4.8.25: text from a job file is shown as text —');
+{
+  t('number pad puts its value in as text', /id="calcDisp"><\/div>`;[\s\S]{0,200}disp\(\)\.textContent=defaultVal==null\?"":String\(defaultVal\);/.test(html));
+  t('text pad puts its value in as text', /id="alphaDisp"[^`]*><\/div>`;[\s\S]{0,200}disp\(\)\.textContent=defaultVal==null\?"":String\(defaultVal\);/.test(html));
+  t('neither pad writes its value as HTML', !/\$\{defaultVal\|\|""\}/.test(html));
+  const a=boot();
+  const r=J(a,`(function(){${HTMLREC}
+    const P=${JSON.stringify(PAY)};
+    points=[{Point:1,Northing:0,Easting:0,Elevation:0,Type:"Setup",Flag:""},
+      {Point:2,Northing:10,Easting:0,Elevation:0,Type:P,Flag:"",Description:P,From:1,InstReading:P,TrueAz:P,ZenithAngle:P,HorizDist:10,SlopeDist:10,LatOffset:P}];
+    currentPoint=points[0];plotConnections=[];
+    _pointDetail(points[1]);_pointContextMenu(points[1]);
+    calculatorInput(P,P,function(){});alphaInput(P,P,function(){});
+    return JSON.stringify(window.__html.filter(h=>h.indexOf(P)>=0).map(h=>h.slice(Math.max(0,h.indexOf(P)-60),h.indexOf(P)+30)));})()`);
+  t('point detail, point menu and both pads escape stored text', Array.isArray(r)&&r.length===0, r);
+
+  const evil='Point,Northing,Easting,Elevation,Description,Type,Flag\n1,1000,500,10,IP,Shot,\n2,1010,500,10,IR,Shot,\n#CHAINLINK:'+JSON.stringify({
+    connections:[{from:'<b>1</b>',to:2,style:'<i>x</i>'},{from:1,to:2,style:'dashed'},{type:'arc',centerE:'x<y',centerN:0,R:1,startAngle:0,endAngle:1}],
+    surveyMode:'<svg>',units:'m',raw:{1:{Point:'<img>',Northing:'<b>',InstReading:'90.0000'}}})+'\n';
+  const c=J(a,`(function(){showResult=function(){};confirmDialog=function(m,cb){cb(true);};
+    _parseCSV(${JSON.stringify(evil)},"evil.csv");
+    return JSON.stringify({pts:points.map(p=>[p.Point,p.Northing,p.InstReading]),conns:plotConnections,surveyMode});})()`);
+  t('raw data cannot overwrite a point\'s number or coordinates', c.pts&&c.pts[0][0]===1&&c.pts[0][1]===1000&&c.pts[0][2]==='90.0000', c);
+  t('connections with non-numeric ends or arc values are dropped', c.conns&&c.conns.length===1&&c.conns[0].style==='dashed', c);
+  t('survey mode from a file is 2D or 3D only', c.surveyMode==='2D', c);
+}
+
+console.log('— 4.8.25: a second open copy cannot erase this one\'s work —');
+{
+  const a=boot();
+  const r=J(a,`(function(){confirmDialog=function(m,cb){cb(false)};atmosphericSetup=function(){};_folderStep=function(){};
+    let note="";_notify=function(m){note=m;};
+    _startNewJob("SHARED",5000,5000,0);
+    const id=_activeJobId;
+    // another copy saves the job with a shot this copy has not seen
+    const blob=JSON.parse(localStorage.getItem(_jobBlobKey(id)));
+    blob.points.push({Point:2,Northing:5100,Easting:5000,Elevation:0,Type:"Shot",Flag:"",Description:"IRON PIN FOUND",From:1});
+    localStorage.setItem(_jobBlobKey(id),JSON.stringify(blob));localStorage.setItem(_jobRevKey(id),"othercopy:1:1");
+    // this copy, still on the old version, saves something
+    showLabels=!showLabels;saveData();
+    const after=JSON.parse(localStorage.getItem(_jobBlobKey(id))).points.map(p=>p.Description);
+    const ram=points.map(p=>p.Description);
+    // and once caught up, its own saves go through again
+    points.push({Point:3,Northing:5200,Easting:5000,Elevation:0,Type:"Shot",Flag:"",Description:"FENCE",From:1});saveData();
+    const later=JSON.parse(localStorage.getItem(_jobBlobKey(id))).points.map(p=>p.Description);
+    return JSON.stringify({after,ram,later,note:!!note});})()`);
+  t('the other copy\'s shot is still saved', r.after&&r.after.includes('IRON PIN FOUND'), r);
+  t('this copy loaded it and said so', r.ram&&r.ram.includes('IRON PIN FOUND')&&r.note, r);
+  t('after catching up, this copy saves normally', r.later&&r.later.includes('FENCE')&&r.later.includes('IRON PIN FOUND'), r);
+}
+
+console.log('— 4.8.25: KML batches, NGS marks and folder-copy names are per job —');
+{
+  const a=boot();
+  const IMP=name=>`(function(){showResult=function(){};
+    if(!geoAnchor){ const z=_SPC_ZONES.find(z=>/AL East/.test(z.name)); const f=_projForward(34,-86,z); _setAnchor(34,-86,z,f.E*_m2u(),f.N*_m2u()); }
+    _kmlDoImport([{name:"${name}",coords:[{lat:34,lon:-86},{lat:34.001,lon:-86.001}],closed:false}],[],0,"${name}.kml",false);
+    saveData(); return "ok";})()`;
+  sr(a,IMP("CREEK"));
+  const b=makeApp(html,a.store); b.run('loadData()');
+  sr(b,IMP("FENCE"));
+  const bt=J(b,`JSON.stringify(_polylines.map(p=>p.kmlBatch))`);
+  t('an import after reopening gets its own batch', Array.isArray(bt)&&bt.length===2&&bt[0]!==bt[1], bt);
+
+  const n=J(a,`(function(){confirmDialog=function(m,cb){cb(false)};atmosphericSetup=function(){};_folderStep=function(){};
+    _stageNewJob();_startNewJob("A",5000,5000,0);_ngsMarks=[{pid:"AB1234",name:"MON",lat:34,lon:-86,E:5100,N:5100}];saveData();
+    _stageNewJob();_startNewJob("B",10000,10000,0);return JSON.stringify(_ngsMarks);})()`);
+  t('a new job starts with no NGS marks', Array.isArray(n)&&n.length===0, n);
+
+  const nm=J(a,`(function(){confirmDialog=function(m,cb){cb(false)};atmosphericSetup=function(){};_folderStep=function(){};
+    const nj=n=>{_stageNewJob();_startNewJob(n,5000,5000,0);};   // as Job Manager → New job does
+    nj("Smith");const one=_csvCopyName();
+    nj("Lot 7");const solo=_csvCopyName();
+    nj("Smith");const two=_csvCopyName();
+    return JSON.stringify({one,two,solo});})()`);
+  t('a unique job name keeps its plain file name', nm.solo==="Lot_7.csv", nm);
+  t('two jobs named the same get different folder copies', nm.two!==nm.one||!/^Smith_/.test(nm.two), nm);
+  t('the second "Smith" is told apart by its id', /^Smith_[a-z0-9]{1,6}\.csv$/.test(nm.two), nm);
+}
+
+(async()=>{
+  console.log('— 4.8.25: the folder copy gets the last change before a job switch —');
+  const a=boot();
+  sr(a,`(function(){confirmDialog=function(m,cb){cb(false)};atmosphericSetup=function(){};_folderStep=function(){};
+    window.__files={};
+    _dirHandle={name:"F",getFileHandle:async function(n){return {createWritable:async function(){let buf="";return {write:async function(x){buf+=x;},close:async function(){window.__files[n]=buf;}};}};}};
+    _startNewJob("OLD JOB",5000,5000,0);
+    points.push({Point:2,Northing:5100,Easting:5000,Elevation:0,Type:"Shot",Flag:"",Description:"LAST SHOT",From:1});saveData();
+    _stageNewJob&&_stageNewJob();   // switch away inside the 1.5 s debounce
+  })()`);
+  await new Promise(r=>setTimeout(r,60));
+  const f=J(a,`JSON.stringify(Object.keys(window.__files).map(k=>[k,window.__files[k].indexOf("LAST SHOT")>=0]))`);
+  t('the old job\'s copy was written with its last shot', Array.isArray(f)&&f.some(([k,has])=>/^OLD_JOB/.test(k)&&has), f);
+
+  const v=[...html.matchAll(/APP_VERSION = "([^"]+)"|content="ChainLink-v([^"]+)"|<title>ChainLink Survey v([^<]+)<\/title>/g)].map(m=>m[1]||m[2]||m[3]);
+  t('all three version sites agree', v.length===3&&v.every(x=>x===v[0]), v);
+
+  console.log('\n'+pass+' passed, '+fail+' failed');
+  process.exit(fail?1:0);
+})();
