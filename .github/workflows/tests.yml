@@ -1,0 +1,25 @@
+name: ChainLink regression tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run all test entry points
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check sw.js
+          for test in tests/*-tests.js tests/app-smoke.js; do
+            echo "::group::$test"
+            node "$test"
+            echo "::endgroup::"
+          done
