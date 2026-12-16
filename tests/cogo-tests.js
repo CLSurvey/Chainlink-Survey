@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.30 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.31 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -551,6 +551,40 @@ console.log('— 4.8.30: field tools —');
   t('stale copy: the other copy\'s point and this copy\'s new point both saved', tc&&tc.d&&tc.d.includes("2:THEIRS")&&tc.d.some(x=>/^3:MINE$/.test(x)), tc);
   t('… the new point was renumbered (#2→#3) and said so', tc&&/#2→#3/.test(tc.note||""), tc);
   t('legacy survey mode is 2D or 3D only', /surveyMode=_lsGet\("cl_surveyMode"\)==="3D"\?"3D":"2D"/.test(html));
+}
+
+console.log('— 4.8.31: international feet and polyline offsets —');
+{
+  const a=boot();
+  // a published international-foot SPC coordinate anchors exactly where the monument is
+  const RT=fk=>J(a,`(function(){units="ft";footKind="${fk}";showResult=function(){};
+    const z=_SPC_ZONES.find(q=>/^SC/.test(q.name)); const lat=34.0, lon=-81.0;
+    const g=_projForward(lat,lon,z), f=${fk==="intl"?"1/0.3048":"3937/1200"};
+    points=[{Point:1,Northing:g.N*f,Easting:g.E*f,Elevation:0,Type:"Control",Flag:""}];currentPoint=points[0];
+    _anchorFromGrid(z,"test"); const b=_gpsToJob(lat,lon);
+    return JSON.stringify({off:Math.hypot(b.N-g.N*f,b.E-g.E*f),m2u:geoAnchor.m2u});})()`);
+  const ri=RT("intl"), ru=RT("us");
+  t('intl-ft grid anchor: GPS on the monument lands on its published coordinate', ri&&near(ri.off,0,0.001)&&near(ri.m2u,1/0.3048,1e-12), ri);
+  t('US-ft grid anchor is unchanged', ru&&near(ru.off,0,0.001)&&near(ru.m2u,3937/1200,1e-12), ru);
+  // an intl-ft job anchored before 4.8.31 is named once, and nothing moves
+  const W=()=>J(a,`(function(){let note="";_notify=function(m){note=m;};units="ft";footKind="intl";_activeJobId="ftjob1";
+    points=[{Point:1,Northing:788303.868,Easting:2000000,Elevation:0,Type:"Control",Flag:""}];
+    geoAnchor={lat:34,lon:-81,E:2000000,N:788303.868,mx:0,my:0,conv:0,zoneName:"SC (3900)",m2u:3937/1200};
+    const r=_anchorAudit("open");return JSON.stringify({warn:!!r.footMismatch,note,kept:!!geoAnchor&&geoAnchor.m2u===3937/1200&&geoAnchor.E===2000000});})()`);
+  const w1=W(), w2=W();
+  t('old intl-ft anchor: named on open, anchor untouched', w1&&w1.warn&&/international feet/.test(w1.note)&&w1.kept, w1);
+  t('… only once per job', w2&&!w2.warn&&w2.kept, w2);
+
+  // a repeated vertex no longer breaks the offset corner
+  const OF=verts=>J(a,`(function(){units="ft";points=[];plotConnections=[];pointCounter=1;showResult=function(){};alphaInput=(l,d,cb)=>cb(d);confirmDialog=(m,cb)=>cb(true);
+    calculatorInput=function(l,d,cb){cb("10");};
+    const v=${JSON.stringify(verts)};_polylines=[{name:"L",verts:v,segs:v.slice(1).map(()=>({type:"line"}))}];
+    _offsetPolyline(_polylines[0],0);const o=_polylines[1];
+    return JSON.stringify({v:o.verts.map(p=>[p.E,p.N]),n:points.length});})()`);
+  const dup=OF([{E:0,N:0},{E:0,N:100},{E:0,N:100},{E:100,N:100}]);
+  const cln=OF([{E:0,N:0},{E:0,N:100},{E:100,N:100}]);
+  t('offset across a repeated vertex: corner mitered at (10, 90)', dup&&dup.v.length===3&&near(dup.v[1][0],10,1e-9)&&near(dup.v[1][1],90,1e-9), dup);
+  t('… same polyline and points as without the repeat', dup&&cln&&dup.n===cln.n&&dup.v.every((p,i)=>near(p[0],cln.v[i][0],1e-9)&&near(p[1],cln.v[i][1],1e-9)), {dup,cln});
 }
 
 (async()=>{

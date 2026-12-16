@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.30">
+<meta name="application-name" content="ChainLink-v4.8.31">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.30</title>
+<title>ChainLink Survey v4.8.31</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.30";
+const APP_VERSION = "4.8.31";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -5271,6 +5271,20 @@ function _offsetPolyline(pl,plIdx){
     if(!od){_selPolyline=-1;plotPoints();return;}
     const d=parseFloat(od); if(isNaN(d)||d===0){alert("Enter a non-zero offset.");_selPolyline=-1;plotPoints();return;}
     _takeSnapshot("Offset Polyline");
+
+    // 4.8.31: a repeated vertex (common in KML GPS tracks) is a zero-length
+    // segment with no direction — it blocked the miter on both sides and left
+    // the offset corner a full offset distance off. Drop it before offsetting.
+    {
+      const V=[pl.verts[0]], S=[];
+      for(let i=0;i<pl.segs.length;i++){
+        const Q=pl.verts[i+1], s=pl.segs[i], L=V[V.length-1];
+        if(s&&s.type!=="arc"&&Q&&L&&Math.hypot(Q.E-L.E,Q.N-L.N)<1e-6) continue;
+        S.push(s); V.push(Q);
+      }
+      if(S.length===0){alert("Nothing to offset — every segment has zero length.");_selPolyline=-1;plotPoints();return;}
+      pl=Object.assign({},pl,{verts:V,segs:S});
+    }
 
     // 1. Offset each segment independently (parametric form)
     const seg=[];
@@ -15661,7 +15675,10 @@ function _spcCandidates(lat,lon){
     lat>=z.bbox[0]-0.4&&lat<=z.bbox[1]+0.4&&lon>=z.bbox[2]-0.4&&lon<=z.bbox[3]+0.4);
   return inBox.concat(near);
 }
-const _m2u=()=>units==="ft"?3937/1200:1; // meters -> US survey ft (or 1 for meters)
+// 4.8.31: the job's foot decides the factor — an international-foot job was
+// projected with the US survey foot, 2 ppm off (about 4 ft at SPC false eastings)
+const _m2u=()=>units==="ft"?(footKind==="intl"?1/0.3048:3937/1200):1; // meters -> job feet (or 1 for meters)
+const _ftName=()=>footKind==="intl"?"international ft":"US survey ft";
 
 /* — Web Mercator helpers — */
 const _MR=6378137,_MWORLD=2*Math.PI*_MR;
@@ -15992,7 +16009,7 @@ function _ngsCard(m){
       "<span class='lbl'>Status:</span> <span class='val'>"+_esc(stat)+"</span><br>"+
       "<span class='lbl'>Datum:</span> <span class='val'>"+_esc(m.posDatum||"—")+(m.posOrder?" (order "+_esc(m.posOrder)+")":"")+"</span><br>"+
       (m.orthoHt&&isFinite(parseFloat(m.orthoHt))?(function(){
-        const hM=parseFloat(m.orthoHt),hF=hM*3937/1200;
+        const hM=parseFloat(m.orthoHt),hF=hM*(units==="ft"?_m2u():3937/1200);
         return units==="m"
           ?"<span class='lbl'>Elev (NAVD88):</span> <span class='val'>"+hM.toFixed(2)+" m ("+hF.toFixed(2)+" ft)</span><br>"
           :"<span class='lbl'>Elev (NAVD88):</span> <span class='val'>"+hF.toFixed(2)+" ft ("+hM.toFixed(2)+" m)</span><br>";
@@ -16008,8 +16025,8 @@ function _ngsCard(m){
                  "<span class='lbl'></span> <span class='val' style='opacity:.75'>(SPC "+_esc(m.spcZone)+": N "+_esc(m.spcN)+"  E "+_esc(m.spcE)+" m)</span><br>";
         let out="";
         if(m.spcZone){
-          const nM=parseFloat(m.spcN),eM=parseFloat(m.spcE),F=3937/1200;
-          const conv=(isFinite(nM)&&isFinite(eM))?"<br><span class='lbl'></span> <span class='val'>= N "+(nM*F).toFixed(2)+"  E "+(eM*F).toFixed(2)+" (US survey ft)</span>":"";
+          const nM=parseFloat(m.spcN),eM=parseFloat(m.spcE),F=units==="ft"?_m2u():3937/1200;
+          const conv=(isFinite(nM)&&isFinite(eM))?"<br><span class='lbl'></span> <span class='val'>= N "+(nM*F).toFixed(2)+"  E "+(eM*F).toFixed(2)+" ("+(units==="ft"?_ftName():"US survey ft")+")</span>":"";
           out+="<span class='lbl'>SPC "+_esc(m.spcZone)+" (published, meters):</span> <span class='val'>N "+_esc(m.spcN)+"  E "+_esc(m.spcE)+"</span>"+conv+"<br>";
         }
         out+="<span class='lbl'>Job coords ("+units+", this job's grid):</span> <span class='val'>N "+m.N.toFixed(2)+"  E "+m.E.toFixed(2)+"</span><br>";
@@ -16045,7 +16062,7 @@ function _ngsCard(m){
         // height is 0 and flagged, never an invented 100
         const oh=parseFloat(m.orthoHt), hasZ=isFinite(oh);
         pt={Point:pointCounter++,Northing:m.N,Easting:m.E,
-            Elevation:hasZ?(units==="m"?oh:oh*3.280833333):0,
+            Elevation:hasZ?(units==="m"?oh:oh*_m2u()):0,
             Type:"NGS",Description:"NGS "+m.pid+(hasZ?"":" (no published height)"),Flag:hasZ?"":"flagged",ih:0};
         points.push(pt);saveData();
       }
@@ -16329,7 +16346,7 @@ function _zonePick(lat,lon,cb){
   const utm=_utmZoneFor(lat,lon);
   openModal((modal,close)=>{
     modal.innerHTML="<h2>Coordinate System</h2><p class='info'>Fix: "+lat.toFixed(6)+", "+lon.toFixed(6)+
-      "<br>Pick the zone (NAD83, "+(units==="ft"?"US survey ft":"meters")+"). Verify constants against NGS before record work.</p>";
+      "<br>Pick the zone (NAD83, "+(units==="ft"?_ftName():"meters")+"). Verify constants against NGS before record work.</p>";
     const mk=(z,tag)=>{
       const p=_projForward(lat,lon,z), u=_m2u();
       const b=document.createElement("button");b.className="btn "+(tag?"ok":"blue");
@@ -16571,6 +16588,17 @@ function _anchorAudit(ctx){
       out.setAside=Math.round(mi);
       if(ctx==="open")try{ _notify("This job's imagery anchor was "+Math.round(mi)+" miles from its points — an older version copied it from another job. It has been set aside. Tap the satellite button to anchor this job."); }catch(e){}
     }else{
+      // 4.8.31: an international-foot job anchored before 4.8.31 carries the US
+      // survey foot factor — GPS lands about 4 ft off at SPC magnitudes. Say so
+      // once per job; nothing is moved without the surveyor re-anchoring.
+      if(ctx==="open"&&units==="ft"&&footKind==="intl"&&typeof geoAnchor.m2u==="number"&&Math.abs(geoAnchor.m2u-3937/1200)<1e-9){
+        let fa=[]; try{fa=JSON.parse(_lsGet("cl_anchorFootAck")||"[]");}catch(e){}
+        if(!fa.includes(_activeJobId)){
+          fa.push(_activeJobId); _lsSet("cl_anchorFootAck",JSON.stringify(fa.slice(-200)));
+          out.footMismatch=true;
+          try{ _notify("This job is in international feet, but its imagery anchor was set with US survey feet (versions before 4.8.31). GPS positions can land about 4 ft off on state plane grids. Tap 🛰 → Re-anchor this job to fix it."); }catch(e){}
+        }
+      }
       const tw=_anchorTwin();
       if(tw){
         let ack=[]; try{ack=JSON.parse(_lsGet("cl_anchorTwinAck")||"[]");}catch(e){}
@@ -16649,7 +16677,7 @@ function _anchorFromGrid(z,how){
   _setAnchor(ll.lat,ll.lon,z,pt.Easting,pt.Northing);
   satOn=true; saveData(); try{_syncSatBtn();}catch(e){}
   showResult("✓ Anchored from grid coordinates",[
-    {lbl:"Zone:",val:_esc(z.name)+" (NAD83, "+(units==="ft"?"US survey ft":"meters")+")"+(how?" — "+_esc(how):"")},
+    {lbl:"Zone:",val:_esc(z.name)+" (NAD83, "+(units==="ft"?_ftName():"meters")+")"+(how?" — "+_esc(how):"")},
     {lbl:"Point "+pt.Point+":",val:"N "+pt.Northing.toFixed(2)+"  E "+pt.Easting.toFixed(2)},
     {lbl:"Position:",val:ll.lat.toFixed(6)+", "+ll.lon.toFixed(6)},
     {lbl:"Imagery:",val:"ON — placed by the coordinates themselves"}]);
