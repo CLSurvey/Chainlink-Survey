@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.31 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.32 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -112,8 +112,8 @@ console.log('— Degenerate intersections are not saved as NaN points —');
     _saveCogoPoint({Northing:NaN,Easting:5000,Elevation:0},1,null,"INT");
     return JSON.stringify({asked,n:points.length});})()`);
   t('_saveCogoPoint refuses NaN coordinates', r.asked===0&&r.n===1, r);
-  t('Arc–Line guards a zero-length line', /if\(a<1e-12\)return alert\("Line From and To are the same point/.test(html));
-  t('Arc–Arc guards concentric circles', /if\(d<1e-9\)return alert\("Both circles have the same center/.test(html));
+  // The 4.8.32 group below now exercises these two guards through the
+  // real tool entry points instead of pattern-matching their implementation.
 }
 
 console.log('— Prorate labels an excess as an excess —');
@@ -585,6 +585,127 @@ console.log('— 4.8.31: international feet and polyline offsets —');
   const cln=OF([{E:0,N:0},{E:0,N:100},{E:100,N:100}]);
   t('offset across a repeated vertex: corner mitered at (10, 90)', dup&&dup.v.length===3&&near(dup.v[1][0],10,1e-9)&&near(dup.v[1][1],90,1e-9), dup);
   t('… same polyline and points as without the repeat', dup&&cln&&dup.n===cln.n&&dup.v.every((p,i)=>near(p[0],cln.v[i][0],1e-9)&&near(p[1],cln.v[i][1],1e-9)), {dup,cln});
+}
+
+console.log('— 4.8.32: degenerate geometry and scale-aware tangencies —');
+{
+  const a=boot();
+  // Run the actual tool entry points, replacing only input/display and the
+  // final store callback. Execute each offered save action to inspect the
+  // exact coordinates it would pass to the existing save pipeline.
+  const run=(tool,coords,inputs,picks=[])=>J(a,`(function(){
+    points=${JSON.stringify(coords)}.map((p,i)=>({Point:i+1,Easting:p[0],Northing:p[1],Elevation:0}));
+    tempGeom=[];tempIntersections=[];
+    const inputs=${JSON.stringify(inputs.map(String))},picks=${JSON.stringify(picks)};
+    const alerts=[],actions=[],saved=[];let title="",rows=[],preview=[],zoom=[],asked=0;
+    alert=m=>alerts.push(String(m));
+    calculatorInput=(l,d,cb)=>{asked++;cb(inputs.shift());};
+    _pickPoint=(l,cb)=>cb(points[picks.shift()-1]);
+    plotPoints=function(){};
+    zoomToPoints=p=>{zoom=p;};
+    showResult=(t,r,acts)=>{title=t;rows=r;actions.push(...(acts||[]).filter(x=>x.txt!=="Cancel").map(x=>x.fn));};
+    const doc=document;
+    document=new Proxy({}, {get:(_,k)=>k==="createElement"?(()=>({})):doc[k]});
+    openModal=cb=>cb({innerHTML:"",appendChild(b){if(b.textContent!=="Cancel"&&b.onclick)actions.push(b.onclick);}},()=>{});
+    _saveCogoPoint=p=>saved.push([p.Easting,p.Northing]);
+    _promptSaveInt=(E,N)=>saved.push([E,N]);_resectSave=(N,E)=>saved.push([E,N]);
+    try {
+      ${tool}
+      preview=tempIntersections.slice();
+      const n=actions.length;actions.slice().forEach(fn=>fn());
+      return JSON.stringify({alerts,title,rows,n,saved,preview,zoom,asked});
+    } finally {document=doc;}
+  })()`);
+  const offset=(coords,picks)=>run('cogoOffsetPoint()',coords,[50,20],picks);
+  const invalid=(r,re)=>r&&r.n===0&&r.saved.length===0&&r.preview.length===0&&r.alerts.some(m=>re.test(m));
+  const baseline=[[10000,10000],[10000,10000]];
+  const o=offset(baseline,[1,2]),same=offset(baseline,[1,1]);
+  t('offset rejects coincident coordinates before prompting/saving',invalid(o,/zero length/)&&o.asked===0,o);
+  t('offset rejects the same point selected twice',invalid(same,/zero length/)&&same.asked===0,same);
+  const normal=offset([[10000,10000],[10000,10100]],[1,2]);
+  t('valid offset remains +20 east, +50 north',normal.n===1&&near(normal.saved[0][0],10020,1e-8)&&near(normal.saved[0][1],10050,1e-8),normal);
+
+  const r0=run('_resection2ptDistOnly()',baseline,[1,100,2,100]);
+  const rs=run('_resection2ptDistOnly()',baseline,[1,100,1,100]);
+  t('distance resection rejects distinct controls at the same coordinates',invalid(r0,/same center/),r0);
+  t('distance resection rejects the same control number twice',invalid(rs,/same center/),rs);
+  const def=(coords)=>run('cogoDeflection();const h=window._connClickHandler;points.forEach(p=>h(p));',coords,[]);
+  const da=def([[0,0],[0,0],[100,100]]),db=def([[0,0],[50,50],[50,50]]);
+  t('deflection rejects coincident vertex and first point',invalid(da,/vertex coincides/),da);
+  t('deflection rejects coincident vertex and third point',invalid(db,/vertex coincides/),db);
+  const four=run('intFourPoint()',[[0,0],[0,0],[-10,5],[10,5]],[],[1,2,3,4]);
+  t('four-point intersection distinguishes a zero-length line from parallel lines',invalid(four,/zero length/),four);
+  const shared=run('intFourPoint()',[[0,0],[0,100],[100,0]],[],[1,2,1,3]);
+  t('four-point intersection still permits two lines sharing an endpoint',shared.n===1&&near(shared.saved[0][0],0,1e-9)&&near(shared.saved[0][1],0,1e-9),shared);
+
+  const z=boot();
+  const bounds=J(z,`(function(){const calls=[];zoomToWorldBounds=(...a)=>calls.push(a);
+    zoomToPoints([{E:12,N:34},{E:NaN,N:Infinity},{E:18,N:28}]);
+    zoomToPoints([{E:NaN,N:0},{E:0,N:-Infinity}]);
+    return JSON.stringify(calls);})()`);
+  t('zoom ignores non-finite coordinates and does nothing when none are valid',JSON.stringify(bounds)===JSON.stringify([[12,18,28,34,0.3]]),bounds);
+
+  const circles=(name,coords,r1,r2)=>name==='intDistDist'?
+    run('intDistDist()',coords,[r1,r2],[1,2]):run(name+'()',coords,[1,r1,2,r2]);
+  const one=(r,e,n,tol=1e-7)=>r&&r.n===1&&r.alerts.length===0&&r.saved.length===1&&near(r.saved[0][0],e,tol)&&near(r.saved[0][1],n,tol)&&r.preview.length<=1;
+  const two=(r,expected,tol=1e-7)=>r&&r.n===2&&r.alerts.length===0&&r.saved.length===2&&expected.every(([e,n])=>r.saved.some(p=>near(p[0],e,tol)&&near(p[1],n,tol)));
+  for(const name of ['intDistDist','intArcArc','_resection2ptDistOnly']){
+    const ext=circles(name,[[0,0],[100,0]],50,50);
+    const inn=circles(name,[[0,0],[30,0]],50,20);
+    const rev=circles(name,[[0,0],[30,0]],20,50);
+    t(name+': external tangent offers one valid save',one(ext,50,0),ext);
+    t(name+': internal tangent offers one valid save',one(inn,50,0),inn);
+    t(name+': internal tangent with larger second radius',one(rev,-20,0),rev);
+    const cross=circles(name,[[0,0],[80,0]],50,50);
+    t(name+': two real intersections remain distinct',two(cross,[[40,30],[40,-30]]),cross);
+    const gap=circles(name,[[0,0],[100.00001,0]],50,50);
+    const contained=circles(name,[[0,0],[29.99999,0]],50,20);
+    t(name+': real separation and containment are rejected',invalid(gap,/intersect|apart/) && invalid(contained,/inside|intersect/),{gap,contained});
+    const dx=99.99999, h=Math.sqrt((50-dx/2)*(50+dx/2));
+    const close=circles(name,[[0,0],[dx,0]],50,50);
+    t(name+': close but distinct crossings are not collapsed',two(close,[[dx/2,h],[dx/2,-h]]),close);
+    // Rotated exact tangencies, both on assumed and State Plane-sized
+    // coordinates; unequal radii and both internal tangent orientations.
+    let bad=null;
+    for(const [base,scale] of [[0,0.01],[10000,1],[2000000,1000]]){
+      for(let i=0;i<32;i++){
+        const ang=(i+0.37)*Math.PI/16,ux=Math.cos(ang),uy=Math.sin(ang);
+        for(const [r1,r2,d,radial] of [[50,20,70,50],[50,20,30,50],[20,50,30,-20]]){
+          const p=[[base,base],[base+d*scale*ux,base+d*scale*uy]];
+          const r=circles(name,p,r1*scale,r2*scale);
+          if(!one(r,base+radial*scale*ux,base+radial*scale*uy,1e-7)){bad={base,scale,i,r1,r2,d,r};break;}
+        }
+        if(bad)break;
+      }
+      if(bad)break;
+    }
+    t(name+': 288 rotated external/internal tangencies at three scales',!bad,bad);
+  }
+
+  const line=(coords,R)=>run('intArcLine()',coords,[1,R,2,3]);
+  const zeroLine=line([[0,0],[100,50],[100,50]],50);
+  const concentric=circles('intArcArc',[[0,0],[0,0]],50,50);
+  t('Arc–Line guards a zero-length line',invalid(zeroLine,/same point/),zeroLine);
+  t('Arc–Arc guards concentric circles',invalid(concentric,/same center/),concentric);
+  const tl=line([[0,0],[-100,50],[100,50]],50);
+  t('arc–line tangent has one save',one(tl,0,50),tl);
+  const sec=line([[0,0],[-100,30],[100,30]],50);
+  t('arc–line secant preserves both solutions',two(sec,[[-40,30],[40,30]]),sec);
+  const miss=line([[0,0],[-100,50.00001],[100,50.00001]],50);
+  const cc=line([[0,0],[-100,49.99999],[100,49.99999]],50);
+  const hh=Math.sqrt((50-49.99999)*(50+49.99999));
+  t('arc–line real miss rejected, near-tangent secant stays two',invalid(miss,/misses/)&&two(cc,[[-hh,49.99999],[hh,49.99999]]),{miss,cc});
+  let bad=null;
+  for(const [base,scale] of [[0,0.01],[10000,1],[2000000,1000]]){
+    for(let i=0;i<32;i++){
+      const ang=(i+0.37)*Math.PI/16,ux=Math.cos(ang),uy=Math.sin(ang);
+      const e=base-50*scale*uy,n=base+50*scale*ux;
+      const r=line([[base,base],[e-100*scale*ux,n-100*scale*uy],[e+200*scale*ux,n+200*scale*uy]],50*scale);
+      if(!one(r,e,n,1e-7)){bad={base,scale,i,r};break;}
+    }
+    if(bad)break;
+  }
+  t('arc–line: 96 rotated exact tangencies at three scales',!bad,bad);
 }
 
 (async()=>{

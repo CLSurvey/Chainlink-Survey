@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.31">
+<meta name="application-name" content="ChainLink-v4.8.32">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.31</title>
+<title>ChainLink Survey v4.8.32</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.31";
+const APP_VERSION = "4.8.32";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -8539,6 +8539,43 @@ function intBearBear(){
     });
   });
 }
+// 4.8.32: geometry tolerance in job units, scaled to the precision of
+// both the absolute coordinates (subtraction on grid coordinates) and
+// the local geometry. Do not use a fixed squared-distance/discriminant
+// epsilon: that changes meaning with the radius or length of the line.
+function _geometryRoundoff(...values){
+  return 16*Number.EPSILON*Math.max(...values.map(Math.abs));
+}
+// Shared circle-circle solver. Return one solution at either tangency,
+// two for a proper crossing, and none for invalid/disjoint geometry.
+function _circleIntersectionSolutions(p1,p2,r1,r2){
+  const dx=p2.Easting-p1.Easting,dy=p2.Northing-p1.Northing;
+  const d=Math.hypot(dx,dy);
+  if(![d,r1,r2].every(Number.isFinite)||r1<=0||r2<=0)
+    return {error:"Invalid circle coordinates or radii."};
+  if(String(p1.Point)===String(p2.Point)||d<1e-9)
+    return {error:"Both circles have the same center — pick two different center points."};
+  const sum=r1+r2,diff=Math.abs(r1-r2);
+  const tol=_geometryRoundoff(p1.Easting,p1.Northing,p2.Easting,p2.Northing,r1,r2,d);
+  if(d>sum+tol) return {error:"Circles are too far apart — no intersection."};
+  if(d<diff-tol) return {error:"One circle is inside the other — no intersection."};
+  const ux=dx/d,uy=dy/d;
+  const outer=Math.abs(d-sum)<=tol;
+  const inner=diff>0&&Math.abs(d-diff)<=tol;
+  const tangent=outer||inner;
+  // At tangency the radial distance is exactly ±r1. Otherwise use the
+  // factored difference of squares and Heron's product for the altitude,
+  // avoiding cancellation near tangency and when the radii are similar.
+  const a=tangent?(outer||r1>=r2?r1:-r1):
+    (d+(r1-r2)*(sum/d))/2;
+  const h=tangent?0:0.5*Math.sqrt((sum+d)*(sum-d)*((d+diff)/d)*((d-diff)/d));
+  const E=p1.Easting+a*ux,N=p1.Northing+a*uy;
+  const sols=[{Easting:E-h*uy,Northing:N+h*ux}];
+  if(!tangent) sols.push({Easting:E+h*uy,Northing:N-h*ux});
+  if(!sols.every(p=>Number.isFinite(p.Easting)&&Number.isFinite(p.Northing)))
+    return {error:"No finite intersection — check the coordinates and radii."};
+  return {sols};
+}
 function intDistDist(){
   _helpContext="cogo-dd";
   _pickPoint("Tap Center Point A",p1=>{if(!p1)return;
@@ -8547,29 +8584,21 @@ function intDistDist(){
       _pickPoint("Tap Center Point B",p2=>{if(!p2)return;
         calculatorInput("Radius from #"+p2.Point+" ("+units+"):","",rB=>{if(!rB)return;
           const dB=parseFloat(rB);if(isNaN(dB)||dB<=0)return alert("Bad radius");
-          const dx=p2.Easting-p1.Easting,dy=p2.Northing-p1.Northing;
-          const d=Math.hypot(dx,dy);
-          if(d<1e-9)return alert("Both radii are from the same point — pick two different centre points.");
-          if(d<Math.abs(dA-dB)||d>dA+dB)return alert("Circles don’t intersect.");
-          const a=(dA*dA-dB*dB+d*d)/(2*d);
-          const h=Math.sqrt(Math.max(0,dA*dA-a*a));
-          const mx=p1.Easting+a*dx/d, my=p1.Northing+a*dy/d;
-          const sols=[
-            {Easting:mx+h*dy/d, Northing:my-h*dx/d},
-            {Easting:mx-h*dy/d, Northing:my+h*dx/d},
-          ];
+          const result=_circleIntersectionSolutions(p1,p2,dA,dB);
+          if(result.error)return alert(result.error);
+          const sols=result.sols.reverse(); // keep the historical Sol 1 / Sol 2 ordering
           tempGeom=[
             {type:"circle",E:p1.Easting,N:p1.Northing,R:dA,color:"rgba(74,158,255,.4)"},
             {type:"circle",E:p2.Easting,N:p2.Northing,R:dB,color:"rgba(62,207,116,.4)"},
           ];
           tempIntersections=sols; plotPoints();
-          zoomToPoints([{E:p1.Easting,N:p1.Northing},{E:p2.Easting,N:p2.Northing},{E:sols[0].Easting,N:sols[0].Northing}]);
-          showResult("Distance–Distance",[
-            {lbl:"Sol 1 N:",val:sols[0].Northing.toFixed(4)},{lbl:"Sol 1 E:",val:sols[0].Easting.toFixed(4)},
-            {lbl:"Sol 2 N:",val:sols[1].Northing.toFixed(4)},{lbl:"Sol 2 E:",val:sols[1].Easting.toFixed(4)},
-          ],[
-            {txt:"Save Sol 1",cls:"ok",fn:()=>{tempGeom=[];tempIntersections=[];plotPoints();_promptSaveInt(sols[0].Easting,sols[0].Northing,p1.Point,p2.Point)}},
-            {txt:"Save Sol 2",cls:"blue",fn:()=>{tempGeom=[];tempIntersections=[];plotPoints();_promptSaveInt(sols[1].Easting,sols[1].Northing,p1.Point,p2.Point)}},
+          zoomToPoints([{E:p1.Easting,N:p1.Northing},{E:p2.Easting,N:p2.Northing},...sols.map(p=>({E:p.Easting,N:p.Northing}))]);
+          const tangent=sols.length===1;
+          showResult(tangent?"Distance–Distance: Tangent":"Distance–Distance",
+            sols.flatMap((p,i)=>[{lbl:tangent?"N:":"Sol "+(i+1)+" N:",val:p.Northing.toFixed(4)},
+                                 {lbl:tangent?"E:":"Sol "+(i+1)+" E:",val:p.Easting.toFixed(4)}]),[
+            ...sols.map((p,i)=>({txt:tangent?"Save Point":"Save Sol "+(i+1),cls:i?"blue":"ok",
+              fn:()=>{tempGeom=[];tempIntersections=[];plotPoints();_promptSaveInt(p.Easting,p.Northing,p1.Point,p2.Point)}})),
             {txt:"Cancel",cls:"",fn:()=>{tempGeom=[];tempIntersections=[];plotPoints()}},
           ]);
         });
@@ -8584,6 +8613,9 @@ function intFourPoint(){
     const p1=pts[0],p2=pts[1],p3=pts[2],p4=pts[3];
     const d1E=p2.Easting-p1.Easting, d1N=p2.Northing-p1.Northing;
     const d2E=p4.Easting-p3.Easting, d2N=p4.Northing-p3.Northing;
+    if(String(p1.Point)===String(p2.Point)||String(p3.Point)===String(p4.Point)||
+       Math.hypot(d1E,d1N)<1e-9||Math.hypot(d2E,d2N)<1e-9)
+      return alert("A line has zero length — pick two distinct points for each line.");
     const denom=d1E*d2N-d1N*d2E;
     if(Math.abs(denom)<1e-10){alert("Lines are parallel.");return;}
     const t=((p3.Easting-p1.Easting)*d2N-(p3.Northing-p1.Northing)*d2E)/denom;
@@ -8643,29 +8675,28 @@ function intArcLine(){
         const pa=points.find(p=>p.Point==+l1);if(!pa)return alert("Not found");
         calculatorInput("Line To Point #:","",l2=>{if(!l2)return;
           const pb=points.find(p=>p.Point==+l2);if(!pb)return alert("Not found");
-          // Translate so center is origin
-          const dx=pb.Easting -pa.Easting;
-          const dy=pb.Northing-pa.Northing;
-          const fx=pa.Easting -cpt.Easting;
-          const fy=pa.Northing-cpt.Northing;
-          const a=dx*dx+dy*dy;
-          if(a<1e-12)return alert("Line From and To are the same point — pick two different points."); // 4.8.22: was NaN
-          const b=2*(fx*dx+fy*dy);
-          const c=fx*fx+fy*fy-R*R;
-          const disc=b*b-4*a*c;
-          if(disc<0)return alert("No intersection — line misses the circle.");
-          const sqrtD=Math.sqrt(disc);
-          const t1=(-b-sqrtD)/(2*a);
-          const t2=(-b+sqrtD)/(2*a);
-          const sols=[];
-          [t1,t2].forEach(t=>{
-            // t in [0,1] means intersection is on the segment; outside = on extended line
-            const E=pa.Easting +t*dx;
-            const N=pa.Northing+t*dy;
-            const onSeg=(t>=0&&t<=1);
-            sols.push({E,N,t,onSeg});
+          // Use perpendicular distance to the infinite line instead of
+          // b²−4ac, whose scale depends on the baseline length and suffers
+          // cancellation when the line endpoints are far from the circle.
+          const dx=pb.Easting-pa.Easting,dy=pb.Northing-pa.Northing;
+          const len=Math.hypot(dx,dy);
+          if(len<1e-6)return alert("Line From and To are the same point — pick two different points.");
+          if(!Number.isFinite(len)||!Number.isFinite(R))return alert("Invalid line or radius.");
+          const ux=dx/len,uy=dy/len;
+          const fx=pa.Easting-cpt.Easting,fy=pa.Northing-cpt.Northing;
+          const perp=ux*fy-uy*fx,dist=Math.abs(perp);
+          const tol=_geometryRoundoff(pa.Easting,pa.Northing,pb.Easting,pb.Northing,cpt.Easting,cpt.Northing,R,len);
+          if(!Number.isFinite(dist)||dist>R+tol)return alert("No intersection — line misses the circle.");
+          const tangent=Math.abs(dist-R)<=tol;
+          const h=tangent?0:Math.sqrt((R-dist)*(R+dist));
+          const footE=cpt.Easting-perp*uy,footN=cpt.Northing+perp*ux;
+          const along=-(fx*ux+fy*uy);
+          const sols=(tangent?[0]:[-h,h]).map(offset=>{
+            const t=(along+offset)/len;
+            return {E:footE+offset*ux,N:footN+offset*uy,t,onSeg:t>=0&&t<=1};
           });
-          if(disc<1e-10){
+          if(!sols.every(p=>Number.isFinite(p.E)&&Number.isFinite(p.N)))return alert("No finite intersection — check the coordinates and radius.");
+          if(tangent){
             // Tangent — one solution
             showResult("Arc–Line: Tangent",[
               {lbl:"N:",val:sols[0].N.toFixed(4)},{lbl:"E:",val:sols[0].E.toFixed(4)},
@@ -8709,23 +8740,17 @@ function intArcArc(){
         const p2=points.find(p=>p.Point==+b);if(!p2)return alert("Not found");
         calculatorInput(`Circle 2 Radius (${units}):` ,"",r2s=>{if(!r2s)return;
           const r2=parseFloat(r2s);if(isNaN(r2)||r2<=0)return alert("Bad radius");
-          const dx=p2.Easting-p1.Easting,dy=p2.Northing-p1.Northing;
-          const d=Math.hypot(dx,dy);
-          if(d<1e-9)return alert("Both circles have the same center — pick two different center points."); // 4.8.22: was NaN
-          if(d>r1+r2||d<Math.abs(r1-r2)){
-            return alert(d>r1+r2?"Circles are too far apart — no intersection.":"One circle is inside the other — no intersection.");
-          }
-          const a_=(r1*r1-r2*r2+d*d)/(2*d);
-          const h=Math.sqrt(Math.max(0,r1*r1-a_*a_));
-          const em=p1.Easting+a_*dx/d, nm=p1.Northing+a_*dy/d;
-          const rx=-dy*(h/d), ry=dx*(h/d);
-          const e1=em+rx,n1=nm+ry,e2=em-rx,n2=nm-ry;
-          if(h<1e-6){
+          const result=_circleIntersectionSolutions(p1,p2,r1,r2);
+          if(result.error)return alert(result.error);
+          const sols=result.sols;
+          const {Easting:e1,Northing:n1}=sols[0];
+          if(sols.length===1){
             // Tangent
             showResult("Arc–Arc: Tangent",[
               {lbl:"N:",val:n1.toFixed(4)},{lbl:"E:",val:e1.toFixed(4)},
             ],[{txt:"Save Point",cls:"ok",fn:()=>_saveCogoPoint({Northing:n1,Easting:e1,Elevation:0},p1.Point,p2.Point,"INT")}]);
           } else {
+            const {Easting:e2,Northing:n2}=sols[1];
             tempGeom=[
               {type:"circle",E:p1.Easting,N:p1.Northing,R:r1,color:"rgba(74,158,255,.5)"},
               {type:"circle",E:p2.Easting,N:p2.Northing,R:r2,color:"rgba(62,207,116,.5)"},
@@ -9741,7 +9766,7 @@ function _resection2pt(){
 }
 function _resection2ptDistOnly(){
   // Pure distance resection: two known points + distance to each = circle intersection
-  // No azimuth needed. Gives two solutions — user picks the correct one.
+  // No azimuth needed. One solution at tangency; otherwise choose between two.
   calculatorInput("Known Point 1 #:","",a=>{if(!a)return;
     const pA=points.find(p=>p.Point==+a);if(!pA)return alert("Not found");
     calculatorInput(`Distance to #${pA.Point} (${units}):` ,"",d1=>{if(!d1)return;
@@ -9750,36 +9775,24 @@ function _resection2ptDistOnly(){
         const pB=points.find(p=>p.Point==+b);if(!pB)return alert("Not found");
         calculatorInput(`Distance to #${pB.Point} (${units}):` ,"",d2=>{if(!d2)return;
           const r2=parseFloat(d2);if(isNaN(r2)||r2<=0)return alert("Bad distance");
-          // Circle-circle intersection (same math as distance-distance COGO)
-          const dx=pB.Easting-pA.Easting, dy=pB.Northing-pA.Northing;
-          const d=Math.hypot(dx,dy);
-          if(d>r1+r2)return alert("Distances too short — circles don't intersect.");
-          if(d<Math.abs(r1-r2))return alert("One circle inside the other.");
-          const a_=(r1*r1-r2*r2+d*d)/(2*d);
-          const h=Math.sqrt(Math.max(0,r1*r1-a_*a_));
-          const mE=pA.Easting +a_*dx/d, mN=pA.Northing+a_*dy/d;
-          const rx=-dy*(h/d), ry=dx*(h/d);
-          const E1=mE+rx,N1=mN+ry,E2=mE-rx,N2=mN-ry;
+          const result=_circleIntersectionSolutions(pA,pB,r1,r2);
+          if(result.error)return alert(result.error);
+          const sols=result.sols;
           // Draw circles as temp geometry
           tempGeom=[
             {type:"circle",E:pA.Easting,N:pA.Northing,R:r1,color:"rgba(74,158,255,.5)"},
             {type:"circle",E:pB.Easting,N:pB.Northing,R:r2,color:"rgba(62,207,116,.5)"},
           ];
-          tempIntersections=[{Easting:E1,Northing:N1},{Easting:E2,Northing:N2}];
+          tempIntersections=sols;
           plotPoints();
-          zoomToPoints([{E:pA.Easting,N:pA.Northing},{E:pB.Easting,N:pB.Northing},{E:E1,N:N1},{E:E2,N:N2}]);
-          showResult("Distance Resection — Choose Station",[
-            {lbl:"Sol 1:",val:`N=${N1.toFixed(3)} E=${E1.toFixed(3)}`},
-            {lbl:"Sol 2:",val:`N=${N2.toFixed(3)} E=${E2.toFixed(3)}`},
-          ],[
-            {txt:"Use Sol 1",cls:"ok",fn:()=>{
+          zoomToPoints([{E:pA.Easting,N:pA.Northing},{E:pB.Easting,N:pB.Northing},...sols.map(p=>({E:p.Easting,N:p.Northing}))]);
+          const tangent=sols.length===1;
+          showResult(tangent?"Distance Resection — Tangent":"Distance Resection — Choose Station",
+            sols.map((p,i)=>({lbl:tangent?"Station:":"Sol "+(i+1)+":",val:`N=${p.Northing.toFixed(3)} E=${p.Easting.toFixed(3)}`})),[
+            ...sols.map((p,i)=>({txt:tangent?"Use Station":"Use Sol "+(i+1),cls:i?"blue":"ok",fn:()=>{
               tempGeom=[];tempIntersections=[];plotPoints();
-              _resectSave(N1,E1);
-            }},
-            {txt:"Use Sol 2",cls:"blue",fn:()=>{
-              tempGeom=[];tempIntersections=[];plotPoints();
-              _resectSave(N2,E2);
-            }},
+              _resectSave(p.Northing,p.Easting);
+            }})),
             {txt:"Cancel",cls:"",fn:()=>{tempGeom=[];tempIntersections=[];plotPoints()}},
           ]);
         });
@@ -10049,6 +10062,8 @@ function cogoOffsetPoint(){
     if(!pts)return;
     const pa=pts[0],pb=pts[1];
     const lineLen=dist2D(pa,pb);
+    if(String(pa.Point)===String(pb.Point)||!Number.isFinite(lineLen)||lineLen<1e-9)
+      return alert("Baseline has zero length or invalid coordinates — pick two distinct points.");
     const az=azimuth(pa,pb);
     // Draw the line on the plot
     tempGeom=tempGeom.filter(g=>g._pick!==true);
@@ -10708,6 +10723,11 @@ function cogoDeflection(){
       window._connClickActive=false; window._connClickHandler=null;
       if(banner){banner.classList.remove("visible");}
       const pA=_defPts[0], pV=_defPts[1], pB=_defPts[2];
+      if(String(pA.Point)===String(pV.Point)||String(pB.Point)===String(pV.Point)||
+         !(dist2D(pA,pV)>=1e-9)||!(dist2D(pV,pB)>=1e-9)){
+        tempGeom=[];tempIntersections=[];plotPoints();
+        return alert("The vertex coincides with an outer point — both angle legs must have nonzero length.");
+      }
 
       // Compute azimuths from vertex to each outer point
       const az1=azimuth(pV,pA); // vertex → first
@@ -18475,7 +18495,9 @@ function zoomToWorldBounds(minE,maxE,minN,maxN,padFraction){
 function zoomToPoints(coords){
   // coords: [{E,N}]
   if(!coords||!coords.length)return;
-  const es=coords.map(c=>c.E), ns=coords.map(c=>c.N);
+  const valid=coords.filter(c=>c&&Number.isFinite(c.E)&&Number.isFinite(c.N));
+  if(!valid.length)return;
+  const es=valid.map(c=>c.E), ns=valid.map(c=>c.N);
   zoomToWorldBounds(Math.min(...es),Math.max(...es),Math.min(...ns),Math.max(...ns),0.3);
 }
 
