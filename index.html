@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.29">
+<meta name="application-name" content="ChainLink-v4.8.30">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.29</title>
+<title>ChainLink Survey v4.8.30</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.29";
+const APP_VERSION = "4.8.30";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -1960,6 +1960,7 @@ function _jobBlobKey(id){ return "cl_job_"+id; }
    last check before it saves. */
 const _instanceId=Math.random().toString(36).slice(2,10);
 let _jobRevSeen=null, _jobRevN=0;
+let _jobPtsSeen=null;   // 4.8.30: point numbers in the version this copy last loaded or saved
 function _jobRevKey(id){ return "cl_jobrev_"+id; }
 function _jobStale(){
   if(!_activeJobId||_jobPendingNew||!_jobRamLive) return false;
@@ -1970,10 +1971,32 @@ function _jobReloadFromStorage(why){
   let blob=null;
   try{ blob=JSON.parse(localStorage.getItem(_jobBlobKey(_activeJobId))||"null"); }catch(e){}
   if(!blob) return false;
+  // 4.8.30: points this copy added since it last loaded or saved are kept — a new shot was the
+  // change most often lost. Their lines come too; a number the other copy used is renumbered.
+  let mine=[],myConns=[];
+  if(why==="save"&&_jobPtsSeen){
+    mine=points.filter(p=>!_jobPtsSeen.has(p.Point)).map(p=>JSON.parse(JSON.stringify(p)));
+    const nums=new Set(mine.map(p=>p.Point));
+    myConns=plotConnections.filter(c=>c&&!c.type&&(nums.has(c.from)||nums.has(c.to))).map(c=>JSON.parse(JSON.stringify(c)));
+  }
   _jobApply(blob);
+  const kept=[];
+  if(mine.length){
+    const map={};
+    let next=points.reduce((m,p)=>p.Point>m?p.Point:m,0)+1;
+    mine.forEach(p=>{
+      const was=p.Point;
+      if(points.some(q=>q.Point===was)){ p.Point=next++; }
+      map[was]=p.Point; points.push(p); kept.push(was===p.Point?"#"+was:"#"+was+"→#"+p.Point);
+    });
+    myConns.forEach(c=>{ c.from=map[c.from]!=null?map[c.from]:c.from; c.to=map[c.to]!=null?map[c.to]:c.to;
+      if(points.some(q=>q.Point===c.from)&&points.some(q=>q.Point===c.to)) plotConnections.push(c); });
+    pointCounter=Math.max(pointCounter,next);
+    saveData();   // this copy is current now, so the merged job saves
+  }
   try{ updateStatus(); plotPoints(); }catch(e){}
   try{ _notify(why==="save"
-    ? "This job was changed in another open copy of ChainLink, so that version is loaded here. Your last change in this window was NOT saved — redo it, and close the other copy."
+    ? "This job was changed in another open copy of ChainLink, so that version is loaded here."+(kept.length?" Your new point"+(kept.length>1?"s were":" was")+" kept: "+kept.join(", ")+".":"")+" Any other change made in this window since then was NOT saved — redo it, and close the other copy."
     : "This job was just changed in another open copy of ChainLink — the latest version is loaded here."); }catch(e){}
   return true;
 }
@@ -2037,6 +2060,7 @@ function _jobWriteBlob(blob){
   _activeJobId=blob.id;
   const rev=_instanceId+":"+Date.now()+":"+(++_jobRevN);
   if(_lsSet(_jobRevKey(blob.id),rev)!==false) _jobRevSeen=rev;   // 4.8.25
+  _jobPtsSeen=new Set((blob.points||[]).map(p=>p.Point));          // 4.8.30
   return true;
 }
 function _jobCapture(){
@@ -2132,6 +2156,7 @@ function _jobApply(blob){
   _activeJobId=blob.id||_activeJobId;
   _jobRamLive=true;
   _jobRevSeen=_lsGet(_jobRevKey(_activeJobId));   // 4.8.25: the revision this copy now holds
+  _jobPtsSeen=new Set(points.map(p=>p.Point));    // 4.8.30
   _undoRestore(_activeJobId);   // 4.8.10: bring this job's undo history back
   try{ _anchorAudit("open"); }catch(e){}
 }
@@ -2492,7 +2517,7 @@ function loadData() {
     try { _polylines=JSON.parse(_lsGet("cl_polylines")||"[]"); } catch(e){ _polylines=[]; }
     if(typeof _ngsLoad==="function")_ngsLoad();
     try { _orientationOffset_unused=parseFloat(_lsGet("cl_orientOffset")||"0"); } catch(e){ _orientationOffset_unused=0; }
-    try { surveyMode=_lsGet("cl_surveyMode")||"2D"; } catch(e){ surveyMode="2D"; }
+    try { surveyMode=_lsGet("cl_surveyMode")==="3D"?"3D":"2D"; } catch(e){ surveyMode="2D"; }
     try { distMode=_lsGet("cl_distMode")||"SD"; } catch(e){ distMode="SD"; }
     try { prismConstant=parseFloat(_lsGet("cl_prismK")||"0")||0; } catch(e){ prismConstant=0; }
     try { combinedScaleFactor=parseFloat(_lsGet("cl_csf")||"1")||1; } catch(e){ combinedScaleFactor=1; }
@@ -3462,6 +3487,11 @@ async function exportDXF(){
   // conn angles are already math-space radians; sweep<0 means CW,
   // so for CW arcs swap start/end to express the same arc CCW.
   const dxfArc=(c,layer)=>{
+    // 4.8.30: a full circle (DXF CIRCLE import) is written back as a CIRCLE — an ARC whose
+    // start and end angles are equal reads as nothing in most CAD
+    if(Math.abs(c.endAngle-c.startAngle)>=2*Math.PI-1e-9){
+      dxf+=`0\nCIRCLE\n8\n${layer}\n10\n${c.centerE.toFixed(4)}\n20\n${c.centerN.toFixed(4)}\n30\n0\n40\n${c.R.toFixed(4)}\n`; return;
+    }
     const norm=d=>{d=d%360;return d<0?d+360:d;};
     const aStart=norm(c.startAngle*180/Math.PI);
     const aEnd  =norm(c.endAngle  *180/Math.PI);
@@ -3522,6 +3552,11 @@ function exportLandXML(){
   const nz=(N,E)=>`${N.toFixed(4)} ${E.toFixed(4)}`;
   let feats="";
   const curveXml=c=>{
+    // 4.8.30: a full circle as two half curves — one Curve with Start = End is not valid
+    if(Math.abs(c.endAngle-c.startAngle)>=2*Math.PI-1e-9){
+      const m=(c.startAngle+c.endAngle)/2;
+      return curveXml(Object.assign({},c,{endAngle:m}))+curveXml(Object.assign({},c,{startAngle:m}));
+    }
     const sE=c.centerE+c.R*Math.cos(c.startAngle), sN=c.centerN+c.R*Math.sin(c.startAngle);
     const eE=c.centerE+c.R*Math.cos(c.endAngle),   eN=c.centerN+c.R*Math.sin(c.endAngle);
     const rot=(c.endAngle-c.startAngle)<0?"cw":"ccw";
@@ -3982,6 +4017,15 @@ function _importDXFText(text,fname,_gateOk){
           plotConnections.push(_buildArcConn(cE,cN,R,bS,bE,flip?"cw":"ccw",style));
           _importPt(..._brgPtArgs(cE,cN,R,bS),0,layer);
           _importPt(..._brgPtArgs(cE,cN,R,bE),0,layer);
+          nArcs++;
+          break;
+        }
+        case "CIRCLE": {
+          // 4.8.30: circles (manholes, trees, cul-de-sac bulbs) were skipped — now a full-circle arc
+          const flipC=_dxfFlipped(ent);
+          const cE=(flipC?-1:1)*Af(ent,10,0),cN=Af(ent,20,0),R=Af(ent,40,0);
+          if(!(R>0))break;
+          plotConnections.push(_buildArcConn(cE,cN,R,0,0,"cw",style));
           nArcs++;
           break;
         }
@@ -6205,8 +6249,10 @@ function _processShot(fields, is3D, ih, occ){
 
   let distVal = parseFloat(fields.dist);
   if(isNaN(distVal)||distVal<=0){alert("Bad distance.");takeShot();return}
-  // Apply prism constant to raw measurement
-  distVal += prismConstant;
+  // Apply prism constant to raw measurement. 4.8.30: it lies along the line of sight —
+  // a horizontal distance in 3D gets it after conversion to slope (below), not here
+  const _hdIn = is3D && distMode==="HD";
+  if(!_hdIn) distVal += prismConstant;
   // 4.8.22: atmospheric PPM here; the grid CSF goes on the horizontal part only
   distVal = is3D ? _applyAtm(distVal) : _applyPPM(distVal);
 
@@ -6224,7 +6270,7 @@ function _processShot(fields, is3D, ih, occ){
       // User entered horizontal distance — derive SD from HD and ZA for storage
       // HD = SD × sin(ZA) → SD = HD / sin(ZA)
       const zaRad=za*Math.PI/180;
-      const sd=Math.abs(Math.sin(zaRad))>0.0001 ? distVal/Math.sin(zaRad) : distVal;
+      const sd=(Math.abs(Math.sin(zaRad))>0.0001 ? distVal/Math.sin(zaRad) : distVal)+_applyAtm(prismConstant);
       ({E,N,Z,hd} = computeShot3D(occ,trueAz,sd,za,ihUsed,th,_csf()));
       fields._sdDerived=sd; // store for raw record
     } else {
@@ -6352,7 +6398,8 @@ function _twoFaceParse(fields,is3D,occ){
   if(isNaN(dist)||dist<=0) return null;
   // same corrections as a normal shot; the CSF on the horizontal part only (4.8.22)
   if(!is3D) return {az, hd:_applyPPM(dist+prismConstant), ar};
-  dist=_applyAtm(dist+prismConstant);
+  // 4.8.30: in HD mode the prism constant goes on after the conversion to slope distance
+  dist=_applyAtm(distMode==="HD"?dist:dist+prismConstant);
   const va=parseDMS(fields.va);
   // Face 2 (reverse) zeniths read 180–360 — they are valid, not errors (4.7.25)
   if(isNaN(va)||va<0||va>=360) return null;
@@ -6361,7 +6408,7 @@ function _twoFaceParse(fields,is3D,occ){
   let sd=dist;
   if(distMode==="HD"){
     const s=Math.abs(Math.sin(va*Math.PI/180));
-    sd=s>0.0001 ? dist/s : dist;
+    sd=(s>0.0001 ? dist/s : dist)+_applyAtm(prismConstant);
   }
   const th=parseFloat(fields.th)||0;
   return {az, va, sd, th, ar};
@@ -7397,14 +7444,24 @@ function _pointDetail(p){
                 if(!_posChanged&&!_azChanged&&!_elChanged) _resRows.push({lbl:"Note:",val:"No change in position or elevation"});
                 _resRows.push({lbl:"Downstream:",val:chain.length+" pt(s)"});
                 showResult("Correction Applied",_resRows,[
-                  {txt:"Yes — Rotate & Recompute Chain",cls:"ok",fn:()=>{
+                  // 4.8.30: the same three choices, through the same cascade, as Correct Shot
+                  {txt:"Rotate & shift chain (backsighted along this leg)",cls:"ok",fn:()=>{
+                    const old0={E:oldE,N:oldN,Z:oldZ};
                     _applyCorrection();
-                    _recomputeChain(p, deltaAz);
+                    const dA=((((deltaAz)%360)+540)%360)-180;
+                    _cascadeMove(p, old0, dA, "rotate");
                     saveData(); plotPoints();
                     showResult("Chain Recomputed",[
                       {lbl:"Points updated:",val:chain.length},
-                      {lbl:"Az rotation:",val:(deltaAz>=0?"+":"")+deltaAz.toFixed(4)+"° applied to all shots"},
+                      {lbl:"Az rotation:",val:(dA>=0?"+":"−")+toDMS(Math.abs(dA))+" applied to all shots"},
                     ]);
+                  }},
+                  {txt:"Shift chain only",cls:"blue",fn:()=>{
+                    const old0={E:oldE,N:oldN,Z:oldZ};
+                    _applyCorrection();
+                    _cascadeMove(p, old0, 0, "shift");
+                    saveData(); plotPoints();
+                    showResult("Chain Shifted",[{lbl:"Points moved:",val:chain.length}]);
                   }},
                   {txt:"No — This Point Only",cls:"",fn:()=>{
                     _applyCorrection();
@@ -7601,6 +7658,33 @@ function _toDDMMSS(deg){
   return d+"."+String(m).padStart(2,"0")+String(s).padStart(2,"0");
 }
 
+/* 4.8.30: ONE cascade for both shot corrections. "Re-enter Raw Reading" rotated the
+   points shot from the corrected one; "Correct Shot" only slid them over — the same
+   correction gave two different networks. Both now offer the same choice:
+   "rotate" — the downstream work turns with the corrected leg (stations backsighted
+   along it), "shift" — it only moves with the point. The downstream points keep their
+   shape (a rigid move about the corrected point); their stored azimuths turn with them.
+   old = {E,N,Z} of root before the correction; deltaAz = change in its shot azimuth. */
+function _cascadeMove(root,old,deltaAz,mode){
+  const chain=_getDownstreamChain(root.Point);
+  const dZ=(root.Elevation||0)-(old.Z||0);
+  const turn=mode==="rotate"&&isFinite(deltaAz)&&Math.abs(deltaAz)>1e-12;
+  const r=(turn?deltaAz:0)*Math.PI/180, c=Math.cos(r), s=Math.sin(r);
+  const rotAzStr=t=>{ const v=parseDMS(String(t||"").replace(/[^\d.°'"\s-]/g,"")); return isNaN(v)?t:toDMS((((v+deltaAz)%360)+360)%360); };
+  chain.forEach(p=>{
+    const rE=p.Easting-old.E, rN=p.Northing-old.N;
+    if(turn){
+      p.Easting =root.Easting +rE*c+rN*s;
+      p.Northing=root.Northing-rE*s+rN*c;
+      if(p.TrueAz) p.TrueAz=rotAzStr(p.TrueAz);
+      if(typeof p.BSAz==="number") p.BSAz=(((p.BSAz+deltaAz)%360)+360)%360;
+    } else {
+      p.Easting=root.Easting+rE; p.Northing=root.Northing+rN;
+    }
+    p.Elevation=(p.Elevation||0)+dZ;
+  });
+  return chain.length;
+}
 // Every point shot from `rootNum`, transitively, in breadth-first order
 // (a parent always appears before the points shot from it).
 function _getDownstreamChain(rootNum){
@@ -7672,10 +7756,10 @@ function _correctShot(pt,S){
       const proceed=(newZ,za,ihv,thv)=>{
         const dE=newE-pt.Easting, dN=newN-pt.Northing, dZ=newZ-pt.Elevation;
         const chain=_getDownstreamChain(pt.Point);
+        const dAz=((((az-curAz)%360)+540)%360)-180;   // 4.8.30: change in the shot's azimuth
         const apply=(cascade)=>{
           _takeSnapshot("Correct Shot #"+pt.Point);
-          const old={}; old[pt.Point]={E:pt.Easting,N:pt.Northing,Z:pt.Elevation};
-          chain.forEach(c=>old[c.Point]={E:c.Easting,N:c.Northing,Z:c.Elevation});
+          const old0={E:pt.Easting,N:pt.Northing,Z:pt.Elevation};
           pt.Easting=newE; pt.Northing=newN; pt.Elevation=newZ;
           pt.TrueAz=toDMS(((az%360)+360)%360); pt.HorizDist=d;
           if(do3D && za!=null){
@@ -7684,21 +7768,13 @@ function _correctShot(pt,S){
             pt.SlopeDist=(d/_csf())/Math.sin(zr);   // 4.8.24: measured (ground) slope distance
             pt.IH=ihv; pt.TH=thv;
           }
-          if(cascade){
-            chain.forEach(c=>{                     // BFS order: parent already moved
-              if(old[c.From]==null) return;
-              const S2=points.find(p=>p.Point===c.From); if(!S2) return;
-              c.Easting =S2.Easting +(old[c.Point].E-old[c.From].E);
-              c.Northing=S2.Northing+(old[c.Point].N-old[c.From].N);
-              c.Elevation=S2.Elevation+(old[c.Point].Z-old[c.From].Z); // carry Z too
-            });
-          }
+          if(cascade) _cascadeMove(pt,old0,dAz,cascade);
           _recomputeAreaLabels();
           saveData(); plotPoints();
           const rows=[
             {lbl:"Pt #"+pt.Point+":",val:"N "+newN.toFixed(3)+"  E "+newE.toFixed(3)+(do3D?"  Z "+newZ.toFixed(3):"")},
             {lbl:"Shift:",val:"ΔN "+dN.toFixed(3)+"  ΔE "+dE.toFixed(3)+(do3D?"  ΔZ "+dZ.toFixed(3):"")+" "+units},
-            {lbl:"Downstream:",val:cascade?(chain.length+" pt(s) moved with it"):"left in place"},
+            {lbl:"Downstream:",val:cascade==="rotate"?(chain.length+" pt(s) turned "+(dAz>=0?"+":"−")+toDMS(Math.abs(dAz))+" and moved with it"):cascade?(chain.length+" pt(s) moved with it"):"left in place"},
             {lbl:"Note:",val:"Re-run COGO → Traverse Correction if this leg is in a closed loop."},
           ];
           showResult("✓ Shot Corrected",rows);
@@ -7708,9 +7784,11 @@ function _correctShot(pt,S){
             {lbl:"New position:",val:"N "+newN.toFixed(3)+"  E "+newE.toFixed(3)+(do3D?"  Z "+newZ.toFixed(3):"")},
             {lbl:"Shift:",val:"ΔN "+dN.toFixed(3)+"  ΔE "+dE.toFixed(3)+(do3D?"  ΔZ "+dZ.toFixed(3):"")+" "+units},
             {lbl:"Downstream pts:",val:chain.length+" shot from this point or beyond"},
+            ...(Math.abs(dAz)>1e-9?[{lbl:"Azimuth change:",val:(dAz>=0?"+":"−")+toDMS(Math.abs(dAz))}]:[]),
           ],[
-            {txt:"Cascade Down Chain",cls:"ok",fn:()=>apply(true)},
-            {txt:"This Point Only",cls:"",fn:()=>apply(false)},
+            {txt:"Rotate & shift chain (backsighted along this leg)",cls:"ok",fn:()=>apply("rotate")},
+            {txt:"Shift chain only",cls:"blue",fn:()=>apply("shift")},
+            {txt:"This Point Only",cls:"",fn:()=>apply(null)},
           ]);
         } else { apply(false); }
       };
@@ -9420,23 +9498,39 @@ function cogoTraverseClosure(){
     if(banner) banner.classList.remove("visible");
     if(poly.length<3){alert("Need at least 3 points.");plotPoints();return}
     plotPoints();
-    let sumN=0,sumE=0,totalD=0;
+    _tvReport(poly,null);
+  }
+  /* 4.8.30: target = the known point the closing shot should land on. null = the start
+     (a loop). An open traverse between two control points closes on the second one. */
+  function _tvReport(poly,target){
+    const last=poly[poly.length-1], aim=target||poly[0];
+    let totalD=0;
     for(let i=0;i<poly.length-1;i++){
       const a=poly[i],b=poly[i+1];
-      sumN+=b.Northing-a.Northing;sumE+=b.Easting-a.Easting;
       totalD+=Math.hypot(b.Easting-a.Easting,b.Northing-a.Northing);
     }
+    const sumN=last.Northing-aim.Northing, sumE=last.Easting-aim.Easting;   // misclosure: where it landed − where it should
     const closD=Math.hypot(sumN,sumE);
     const ratio=closD>0?Math.round(totalD/closD):Infinity;
     let closAz=Math.atan2(sumE,sumN)*180/Math.PI;if(closAz<0)closAz+=360;
     showResult("Traverse Correction",[
       {lbl:"Points:",val:poly.map(p=>"#"+p.Point).join(" → ")},
+      {lbl:"Closes on:",val:target?("#"+target.Point+" (known point)"):("#"+poly[0].Point+" (the start — a loop)")},
       {lbl:"Legs:",val:poly.length-1},{lbl:"Total Dist:",val:totalD.toFixed(3)+" "+units},
       {lbl:"Closure Dist:",val:closD.toFixed(4)+" "+units},{lbl:"Closure Az:",val:fmtBrg(closAz)},
       {lbl:"Precision:",val:ratio===Infinity?"Perfect":"1:"+ratio.toLocaleString()},
       {lbl:"Error N:",val:sumN.toFixed(4)+" "+units},{lbl:"Error E:",val:sumE.toFixed(4)+" "+units},
     ],[
-      {txt:"Bowditch Adjust",cls:"ok",fn:()=>_bowditchAdjust(poly,sumN,sumE,totalD)},
+      {txt:"Bowditch Adjust",cls:"ok",fn:()=>_bowditchAdjust(poly,sumN,sumE,totalD,target)},
+      {txt:target?"Close on the start instead":"Close on another known point…",cls:"blue",fn:()=>{
+        if(target){_tvReport(poly,null);return;}
+        calculatorInput("Known point # the closing shot should land on:","",k=>{
+          if(!k)return; const kp=points.find(q=>q.Point===parseInt(k,10));
+          if(!kp){alert("Point #"+k+" not found.");_tvReport(poly,null);return;}
+          if(poly.includes(kp)){alert("Pick a known point that is not one of the traverse stations.");_tvReport(poly,null);return;}
+          _tvReport(poly,kp);
+        });
+      }},
       {txt:"Cancel",cls:"",fn:()=>{}},
     ]);
   }
@@ -9496,7 +9590,7 @@ function cogoTraverseClosure(){
     }]],{noClose:true});
   setTimeout(_tvNextPick, 100);
 }
-function _bowditchAdjust(poly,errN,errE,totalD){
+function _bowditchAdjust(poly,errN,errE,totalD,target){
   _takeSnapshot("Bowditch Adjust");
   // Closed traverse: poly[0] === poly[last] (same object reference)
   // Fix poly[0] (start = control point), don't adjust it
@@ -9534,7 +9628,7 @@ function _bowditchAdjust(poly,errN,errE,totalD){
   showResult("✓ Bowditch Adjusted",[
     {lbl:"Points adjusted:",val:String(lastIdx)},
     {lbl:"Sideshots moved:",val:String(carried)+" (with their station)"},
-    {lbl:"Traverse type:",val:isClosed?"Closed":"Closed loop — #"+poly[poly.length-1].Point+" held to #"+poly[0].Point},
+    {lbl:"Traverse type:",val:target?("Open, closed on known #"+target.Point+" — #"+poly[poly.length-1].Point+" held to it"):isClosed?"Closed":"Closed loop — #"+poly[poly.length-1].Point+" held to #"+poly[0].Point},
     {lbl:"Correction N:",val:(-errN).toFixed(4)+" "+units},
     {lbl:"Correction E:",val:(-errE).toFixed(4)+" "+units},
   ]);
@@ -16983,7 +17077,21 @@ function _parseLatLon(raw){
   const at=s.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
   if(at)return _llCheck(+at[1],+at[2]);
 
-  const toks=_llNorm(s).split(" ").filter(Boolean);
+  // 4.8.30: decimal commas — "34,0123, -86,0456" — became four numbers and a wrong place
+  let s2=s;
+  if(/^\s*[+-]?\d+,\d+\s*[,;]?\s*[+-]?\d+,\d+\s*$/.test(s2)) s2=s2.replace(/(\d),(\d)/g,"$1.$2").replace(/(\d)\s*[,;]\s*(?=[+-]?\d)/,"$1 ");
+  let toks=_llNorm(s2).split(" ").filter(Boolean);
+  // 4.8.30: hemisphere letters written FIRST — "N 34 00 44 W 86 02 44" or "N34.0123 W86.0456".
+  // A leading letter was taken to close an empty group, and every letter after it landed on
+  // the wrong numbers. Prefix style is rewritten as suffix style.
+  toks=toks.flatMap(t=>{const m=t.match(/^([NSEW])([+-]?\d+(?:\.\d+)?)$/i);return m?[m[1],m[2]]:[t];});
+  if(toks.length&&/^[NSEW]$/i.test(toks[0])){
+    // move each letter to the end of the run of numbers that follows it
+    const re=[];let hold=null,run=[];
+    for(const t of toks){ if(/^[NSEW]$/i.test(t)){ if(hold){re.push(...run,hold);} hold=t; run=[]; } else run.push(t); }
+    if(hold)re.push(...run,hold); else re.push(...run);
+    toks=re;
+  }
   const groups=[]; let cur={nums:[],hemi:null};
   for(const t of toks){
     const h=t.match(/^([NSEW])$/i);
@@ -17016,7 +17124,18 @@ function _parseLatLon(raw){
   if(ha==="E"||ha==="W"||hb==="N"||hb==="S"){ lat=b; lon=a; }
   else { lat=a; lon=b; }
   if(Math.abs(lat)>90&&Math.abs(lon)<=90){const t=lat;lat=lon;lon=t;}
-  return _llCheck(lat,lon);
+  // 4.8.30: the app works on US grids, so two slips are named when no letters say otherwise —
+  // longitude pasted first ("-86.04, 34.01" reads as latitude −86) and a dropped minus on a
+  // US longitude (puts the point in Asia). The numbers are kept as typed (an ambiguous pair is
+  // never silently reordered); the note is shown under "Reads as" before it is used.
+  let note=null;
+  if(!ha&&!hb){
+    if(lat<-60&&lat>=-90&&lon>=15&&lon<=72) note="latitude "+lat.toFixed(4)+" is near the South Pole \u2014 was longitude pasted first? Paste latitude, then longitude";
+    else if(lat>=15&&lat<=72&&lon>=60&&lon<=171) note="longitude "+lon.toFixed(4)+" is in Asia \u2014 a US longitude needs a minus sign (or W)";
+  }
+  const r=_llCheck(lat,lon);
+  if(r&&note) r.note=note;
+  return r;
 }
 function _llCheck(lat,lon){
   if(!isFinite(lat)||!isFinite(lon))return null;
@@ -17047,6 +17166,7 @@ function _latLonEntry(title,cb){
       const r=_parseLatLon(inp.value);
       out.innerHTML=r
         ? "<span class='lbl'>Reads as:</span> <span class='val'>"+_llFmt(r.lat,r.lon)+"</span>"
+          +(r.note?"<br><span class='lbl'>\u26a0 Check:</span> <span class='val' style='color:var(--warn,#e0a03f)'>"+_esc(r.note)+"</span>":"")
           +"<br><span class='lbl'>Zone:</span> <span class='val'>"
           +_esc(((_spcCandidates(r.lat,r.lon)[0])||_utmZoneFor(r.lat,r.lon)||{name:"none"}).name)+"</span>"
         : "<span class='lbl'>Reads as:</span> <span class='val' style='color:var(--warn,#e0a03f)'>"

@@ -47,9 +47,21 @@ const pinClients = new Set();      // set by the app around a deliberate pre-war
 
 self.addEventListener("install", e => {
   e.waitUntil((async () => {
-    const cache = await caches.open(CACHE);
-    const shell = new URL("index.html", self.registration.scope);
-    await cache.add(new Request(shell, {cache:"reload"}));
+    // Precache the SCOPE ROOT — the URL a page load actually asks for. Cloudflare Pages
+    // redirects /index.html to /, and a redirected response cannot answer a navigation:
+    // precaching index.html left the first offline open on net::ERR_FAILED.
+    // Best effort: a failed precache must not stop the worker installing.
+    try {
+      const cache = await caches.open(CACHE);
+      const root = new URL("./", self.registration.scope).href;
+      const res = await fetch(new Request(root, {cache:"reload"}));
+      if (res && res.ok) {
+        const clean = res.redirected
+          ? new Response(await res.blob(), {status:200, statusText:"OK", headers:res.headers})
+          : res;
+        await cache.put(root, clean);
+      }
+    } catch (err) {}
     await self.skipWaiting();
   })());
 });

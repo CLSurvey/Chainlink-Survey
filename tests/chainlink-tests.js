@@ -1149,3 +1149,6 @@ RESULTS.push(['realdeeds',pass,fail]);
 console.log('\n================ SUMMARY ================');
 RESULTS.forEach(([n,p,f])=>console.log(n.padEnd(10)+(p<0?'THREW':(p+' pass / '+f+' fail'))));
 console.log('=========================================');
+// 4.8.30: a failure or a thrown battery fails the run, so CI goes red — since 4.8.29 every battery passes
+const _bad=RESULTS.filter(([n,p,f])=>p<0||f>0);
+if(_bad.length){console.log('FAILED: '+_bad.map(([n])=>n).join(', '));process.exitCode=1;}

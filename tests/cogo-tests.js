@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.29 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.30 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -482,6 +482,75 @@ console.log('— 4.8.29: deed wording —');
   const berea=J(a,`(function(){const f=parseDeedFigures("A lot beginning at a point in the North line of Berea Street which is 316 feet west of the west line of College Street, and from said point of beginning run in a northerly direction and at right angles to the north line of Berea Street a distance of 185 feet to a point, thence deflecting to the left at an angle of 96 degrees 00 minutes and run in a westerly direction a distance of 150 feet to a point; thence in a southerly direction a distance of 190 feet to a point; thence in an easterly direction a distance of 155 feet to the point of beginning.")[0];
     return JSON.stringify(f.calls.filter(c=>!c.tie&&c.type!=="partial").map(c=>c.dist));})()`);
   t('Berea St (Gadsden): the course in the beginning sentence is read — 185, 150, 190, 155', Array.isArray(berea)&&berea.join()==="185,150,190,155", berea);
+}
+
+console.log('— 4.8.30: field tools —');
+{
+  const a=boot();
+  // prism constant goes on along the line of sight: an SD shot and the same shot as HD land on one point
+  const SH=(mode,dist)=>J(a,`(function(){units="ft";surveyMode="3D";distMode="${mode}";hzMode="az";bearingMode="az";prismConstant=-0.0984;_ppmEnabled=false;combinedScaleFactor=1;
+    points=[{Point:1,Northing:5000,Easting:5000,Elevation:100,Type:"Setup",Flag:"",ih:5}];pointCounter=2;plotConnections=[];currentPoint=points[0];showResult=function(){};takeShot=function(){};
+    _processShot({pt:"2",az:"0.0000",dist:"${dist}",va:"60.0000",ih:"5",th:"5",desc:"T",line:"none",offLat:"0",offVert:"0"},true,5,points[0]);
+    const p=points.find(q=>q.Point===2);return JSON.stringify({N:p.Northing,Z:p.Elevation});})()`);
+  const sd=SH("SD",300), hd=SH("HD",(300*Math.sin(Math.PI/3)).toFixed(9));
+  t('prism constant: HD-mode shot lands where the SD shot does', near(sd.N,hd.N,1e-6)&&near(sd.Z,hd.Z,1e-6), {sd,hd});
+
+  // one cascade for both shot corrections
+  const CASC=re=>J(a,`(function(){units="ft";surveyMode="2D";combinedScaleFactor=1;
+    points=[{Point:1,Northing:0,Easting:0,Elevation:0,Type:"Setup",Flag:""},
+      {Point:2,Northing:100,Easting:0,Elevation:0,Type:"Shot",Flag:"",From:1,InstReading:"0.0000",TrueAz:"0°00'00\\"",HorizDist:100},
+      {Point:3,Northing:100,Easting:100,Elevation:0,Type:"Shot",Flag:"",From:2,InstReading:"90.0000",TrueAz:"90°00'00\\"",HorizDist:100}];
+    plotConnections=[];let btns=[];showResult=function(t,r,acts){btns=acts||[];};
+    const ans=["10.0000","100.000"];let i=0;bearingInput=function(l,d,cb){cb(ans[i++]);};calculatorInput=function(l,d,cb){cb(ans[i++]);};
+    _correctShot(points[1],points[0]);const b=btns.find(x=>${re}.test(x.txt));if(!b)return JSON.stringify(btns.map(x=>x.txt));b.fn();
+    return JSON.stringify({E:points[2].Easting,N:points[2].Northing,az:points[2].TrueAz});})()`);
+  const rot=CASC("/^Rotate/"), sh=CASC("/^Shift/");
+  t('Correct Shot → rotate & shift: the next leg turns 10° with it', near(rot.E,115.84559,1e-4)&&near(rot.N,81.11595,1e-4)&&rot.az==="100°00'00\"", rot);
+  t('Correct Shot → shift only: the next leg keeps its bearing', near(sh.E,117.36482,1e-4)&&near(sh.N,98.48078,1e-4)&&sh.az==="90°00'00\"", sh);
+  t('Re-enter Raw Reading offers the same three choices', /Rotate & shift chain \(backsighted along this leg\)[\s\S]{0,1200}Shift chain only[\s\S]{0,600}No — This Point Only/.test(html));
+
+  // open traverse closing on a known point
+  const tv=J(a,`(function(){units="ft";showResult=function(t,r,acts){window.__acts=acts;};confirmDialog=function(m,cb){cb(true)};
+    points=[{Point:1,Northing:0,Easting:0,Elevation:0,Type:"Setup",Flag:""},{Point:2,Northing:100,Easting:0.06,Elevation:0,Type:"Shot",Flag:"",From:1},
+      {Point:3,Northing:200,Easting:0.12,Elevation:0,Type:"Shot",Flag:"",From:2},{Point:9,Northing:200,Easting:0,Elevation:0,Type:"Control",Flag:""}];
+    const P=n=>points.find(p=>p.Point===n);const poly=[P(1),P(2),P(3)];
+    _bowditchAdjust(poly,0,0.12,200,P(9));   // applies at once
+    return JSON.stringify({p3:[P(3).Easting,P(3).Northing],p2:[P(2).Easting,P(2).Northing]});})()`);
+  t('open traverse: the closing station is held to the known point', tv&&tv.p3&&near(tv.p3[0],0,1e-6)&&near(tv.p3[1],200,1e-6), tv);
+  t('open traverse: the error is spread by distance (mid station half)', tv&&tv.p2&&near(tv.p2[0],0,1e-6), tv);
+  t('Traverse Correction offers "Close on another known point…"', /Close on another known point…/.test(html));
+
+  // DXF circles
+  const dxf=["0","SECTION","2","ENTITIES","0","CIRCLE","8","MH","10","500","20","600","30","0","40","2.5","0","ENDSEC","0","EOF"].join("\n");
+  const ci=J(a,`(function(){points=[];plotConnections=[];showResult=function(){};_importDXFText(${JSON.stringify(dxf)},"t.dxf",true);
+    const c=plotConnections[0];let out="";_deliverFile=function(b){};Blob=function(p){out=p.join("");};requirePro=function(){return true};
+    try{exportDXF();}catch(e){}const dx=out;out="";try{exportLandXML();}catch(e){}
+    return JSON.stringify({cE:c&&c.centerE,R:c&&c.R,delta:c&&c.delta,dxfCircle:dx.indexOf("\\nCIRCLE\\n")>=0,dxfArc:dx.indexOf("\\nARC\\n")>=0,xmlCurves:(out.match(/<Curve /g)||[]).length});})()`);
+  t('DXF CIRCLE imports as a full circle', ci&&ci.cE===500&&ci.R===2.5&&near(ci.delta,360,1e-9), ci);
+  t('… exports back to DXF as a CIRCLE, not a zero-length ARC', ci&&ci.dxfCircle&&!ci.dxfArc, ci);
+  t('… and to LandXML as two half curves', ci&&ci.xmlCurves===2, ci);
+
+  // lat/lon paste
+  const LL=x=>J(a,`JSON.stringify(_parseLatLon(${JSON.stringify(x)}))`);
+  const pre=LL("N 34 00 44.3 W 86 02 44.2"), cm=LL("34,0123, -86,0456"), sw=LL("-86.0456, 34.0123"), ps=LL("34.0123,86.0456");
+  t('hemisphere letters written first, with spaces', pre&&near(pre.lat,34.0123056,1e-6)&&near(pre.lon,-86.0456111,1e-6), pre);
+  t('decimal commas', cm&&near(cm.lat,34.0123,1e-9)&&near(cm.lon,-86.0456,1e-9), cm);
+  t('lon-first is kept as typed but named', sw&&sw.lat===-86.0456&&/pasted first/.test(sw.note||""), sw);
+  t('a US longitude without its minus is named', ps&&ps.lon===86.0456&&/minus/.test(ps.note||""), ps);
+
+  // a stale second copy keeps its new point
+  const tc=J(a,`(function(){confirmDialog=function(m,cb){cb(false)};atmosphericSetup=function(){};_folderStep=function(){};let note="";_notify=function(m){note=m;};
+    _stageNewJob();_startNewJob("SHARED",5000,5000,0);const id=_activeJobId;
+    const blob=JSON.parse(localStorage.getItem(_jobBlobKey(id)));
+    blob.points.push({Point:2,Northing:5100,Easting:5000,Elevation:0,Type:"Shot",Flag:"",Description:"THEIRS",From:1});
+    localStorage.setItem(_jobBlobKey(id),JSON.stringify(blob));localStorage.setItem(_jobRevKey(id),"othercopy:1:1");
+    points.push({Point:2,Northing:5000,Easting:5100,Elevation:0,Type:"Shot",Flag:"",Description:"MINE",From:1});
+    plotConnections.push({from:1,to:2,style:"solid"});saveData();
+    const saved=JSON.parse(localStorage.getItem(_jobBlobKey(id)));
+    return JSON.stringify({d:saved.points.map(p=>p.Point+":"+p.Description),conns:saved.connections||saved.plotConnections,note});})()`);
+  t('stale copy: the other copy\'s point and this copy\'s new point both saved', tc&&tc.d&&tc.d.includes("2:THEIRS")&&tc.d.some(x=>/^3:MINE$/.test(x)), tc);
+  t('… the new point was renumbered (#2→#3) and said so', tc&&/#2→#3/.test(tc.note||""), tc);
+  t('legacy survey mode is 2D or 3D only', /surveyMode=_lsGet\("cl_surveyMode"\)==="3D"\?"3D":"2D"/.test(html));
 }
 
 (async()=>{
