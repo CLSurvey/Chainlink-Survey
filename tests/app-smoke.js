@@ -3,7 +3,7 @@
 // syntax checks cannot (e.g. the 4.4.8 orphaned-async bug).
 // Usage: node app-smoke.js [path/to/index.html]   (default ./index.html)
 process.on('uncaughtException',e=>{console.log('LATE THROW ->',e.message);process.exit(1)});
-setTimeout(()=>{console.log('done (render loop timeboxed)');process.exit(0)},8000);
+setTimeout(()=>{console.log('done (render loop timeboxed)');process.exit(process.exitCode || 0)},8000);
 const fs=require('fs');const vm=require('vm');
 const html=fs.readFileSync(process.argv[2]||'./index.html','utf8');
 const code=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).join('\n');
@@ -62,10 +62,10 @@ try{
   vm.runInNewContext(code,sandbox,{filename:'app.js'});
   console.log('TOP-LEVEL EVAL: completed');
   for(const fn of ['loadData','updateStatus','saveData','plotPoints']){
-    try{ if(typeof sandbox[fn]==='function'){sandbox[fn]();console.log(fn+': OK');} else console.log(fn+': not a function');}
-    catch(e){ console.log(fn+': THREW ->',e.message); }
+    try{ if(typeof sandbox[fn]==='function'){sandbox[fn]();console.log(fn+': OK');} else { console.log(fn+': not a function'); process.exitCode=1; }}
+    catch(e){ console.log(fn+': THREW ->',e.message); process.exitCode=1; }
   }
 }catch(e){
-  console.log('TOP-LEVEL EVAL THREW ->',e.message);
+  process.exitCode=1; console.log('TOP-LEVEL EVAL THREW ->',e.message);
   console.log((e.stack||'').split('\n').slice(0,5).join('\n'));
 }
