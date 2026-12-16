@@ -43,9 +43,16 @@ const FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 const TILE_CAP = 4000;      // ~60-120 MB of ordinary browsing
 const NAV_TIMEOUT = 2500;   // ms before falling back to the cached shell
 
-let _pinTiles = false;      // set by the app around a deliberate pre-warm
+const pinClients = new Set();      // set by the app around a deliberate pre-warm
 
-self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("install", e => {
+  e.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    const shell = new URL("index.html", self.registration.scope);
+    await cache.add(new Request(shell, {cache:"reload"}));
+    await self.skipWaiting();
+  })());
+});
 
 self.addEventListener("activate", e => {
   e.waitUntil(
@@ -61,7 +68,10 @@ self.addEventListener("activate", e => {
    worker behaves exactly as before. */
 self.addEventListener("message", e => {
   const d = e.data || {};
-  if (d.type === "PIN_TILES") _pinTiles = !!d.on;
+  if (d.type === "PIN_TILES" && e.source && e.source.id) {
+    if (d.on) pinClients.add(e.source.id);
+    else pinClients.delete(e.source.id);
+  }
   if (d.type === "SKIP_WAITING") self.skipWaiting();
 });
 
@@ -82,20 +92,23 @@ async function cacheFirst(req, cacheName) {
   return res;
 }
 
-async function tileFetch(req) {
+async function tileFetch(req, pin) {
   const pinned = await caches.open(PINNED);
   const pinHit = await pinned.match(req);
   if (pinHit) return pinHit;
 
   const cache = await caches.open(TILES);
   const hit = await cache.match(req);
-  if (hit) return hit;
+  if (hit) {
+    if (pin) await pinned.put(req, hit.clone());
+    return hit;
+  }
 
   const res = await fetch(req);
   if (res && (res.ok || res.type === "opaque")) {
-    const target = _pinTiles ? pinned : cache;
-    try { await target.put(req, res.clone()); } catch (e) {}
-    if (!_pinTiles) await trimTiles(cache);
+    const target = pin ? pinned : cache;
+    try { await target.put(req, res.clone()); } catch (e) { if (pin) throw e; }
+    if (!pin) await trimTiles(cache);
   }
   return res;
 }
@@ -117,21 +130,22 @@ async function trimTiles(cache) {
    pending navigation until the request finally gives up — the exact
    behaviour you do not want at the end of a dirt road. The network copy is
    still written to the cache if it arrives after the fallback. */
-function navigate(req) {
+function navigate(req, event) {
   /* Only a good response replaces the cached shell. A Cloudflare error page
      or a 404 during a deploy used to overwrite the working offline copy —
      then the app would not open in the field. */
   const net = fetch(req).then(res => {
     if (res && res.ok && res.type === "basic") {
       const copy = res.clone();
-      caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
+      return caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {}).then(() => res);
     }
     return res;
   });
 
+  event.waitUntil(net.then(() => {}, () => {}));
   const fallback = () => caches.match(req, { ignoreSearch: true })
     .then(hit => hit || caches.match("./", { ignoreSearch: true }))
-    .then(hit => hit || caches.match("/index.html", { ignoreSearch: true }))
+    .then(hit => hit || caches.match(new URL("index.html", self.registration.scope).href, { ignoreSearch: true }))
     .then(hit => hit || new Response(
       "<h1>Offline</h1><p>ChainLink has not been cached on this device yet. " +
       "Open the app once with a connection.</p>",
@@ -156,15 +170,14 @@ self.addEventListener("fetch", e => {
   const req = e.request;
   if (req.method !== "GET") return;
 
-  if (req.mode === "navigate") { e.respondWith(navigate(req)); return; }
+  if (req.mode === "navigate") { e.respondWith(navigate(req, e)); return; }
 
   let url;
   try { url = new URL(req.url); } catch (err) { return; }
 
   if (isHost(url, TILE_HOSTS)) {
     e.respondWith(
-      tileFetch(req).catch(() =>
-        caches.match(req).then(hit => hit || Response.error()))
+      tileFetch(req, pinClients.has(e.clientId)).catch(() => Response.error())
     );
     return;
   }
