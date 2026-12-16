@@ -31,13 +31,23 @@ When Michael says "Check HANDOFF.md", start here.
 - **Live:** v4.8.33 (app commit `e6253e2`), merged to main with Michael's approval. **Next version:** 4.8.34.
 - **Open branches:** none with pending work. These are fully merged into main and can be deleted:
   `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
-- **In progress:** nothing.
+- **In progress:** notes-only product audit on `review/v4.8.33-product-audit`; awaiting Claude review and owner prioritization. No app changes approved.
 
 ## Waiting on Michael
 
 - **Optional follow-ups to v4.8.33 (not approved):** (a) treat horizontal distances that display as 0.000 (under 0.0005) like zero in Inverse, which now shows "—" only for an exact zero; at 0.0004 ft it still shows an azimuth and a grade of 875,000%. (b) Whether to raise the weak-angle warning from 5° to 10–15°.
 - **Android spot-check of v4.8.32/4.8.33:** run one distance-distance intersection, one offset point, and one four-point intersection with shallow lines on the phone.
 - **International-foot jobs anchored before 4.8.31** get a one-time notice to re-anchor; nothing moves automatically. Michael has not said whether he would prefer an automatic re-anchor.
+
+## Product audit proposals (not approved)
+
+- P1: `_deedFitTwoPoint` lacks a measured baseline coincidence guard; preview rigid fit and residual before applying/saving. Verify distinct-coordinate and record-scope behavior.
+- P1: `_autoSaveWrite` overwrites one CSV per job; propose bounded rotating recovery copies and restore drill. `_jobReloadFromStorage` explicitly discards some concurrent edits; investigate single-writer or conflict recovery.
+- P1: independently audit `_resection2pt` and elevation reductions; physical Android offline and recovery tests.
+- P2: `_generateArcPoints` uses rounded interval count and duplicates full-circle endpoint; propose explicit maximum/equal spacing and closed ring without duplicate, preserving area tags.
+- P2: read-only job integrity report (duplicates, nonfinite values, dangling references, suspicious geometry, settings); distinguish intentional coincidences from errors.
+- P2: multi-monument rigid-fit preview with residuals, no automatic scaling or boundary determination; build on existing deed fitting and snapping.
+- P3: guided emergency field workflow and novice setup checklist; existing rapid shots, field workspace, help, PDF plots and fieldbooks should be reused. Tool search and consolidated QC report are candidates, not verified missing features.
 
 ## Known gaps (not bugs, not scheduled)
 
@@ -49,6 +59,7 @@ When Michael says "Check HANDOFF.md", start here.
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
 
+- **2026-12-16, ChatGPT:** v4.8.33 product audit, notes-only branch `review/v4.8.33-product-audit` (base `ec7735c`). Read live HANDOFF and source function inventory, inspected job persistence/conflict/CSV backup, deed fit/snap, arc generation, two-point resection, workspaces and PDF title block. Findings and proposals above. No app code changed, no version bump, no harnesses or physical device tests run. Claude to verify findings; owner to approve individual work items.
 - **2026-12-16, Claude:** Merged v4.8.33 (PR #1) into main by fast-forward, with Michael's approval. The live version is now 4.8.33.
 - **2026-12-16, Claude:** Reviewed v4.8.33 (`e6253e2`, PR #1). Recommends merging.
   - The full diff was read: 3 files; version bumped in all three places.
