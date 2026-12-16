@@ -29,15 +29,13 @@ When Michael says "Check HANDOFF.md", start here.
 ## Current state (2026-12-16)
 
 - **Live:** v4.8.32, main at `e2d1009`. **Next version:** 4.8.33.
-- **Open branches:** none with pending work. These are fully merged into main and can be deleted:
+- **Open branches:** `fix/v4.8.33-inverse-intersection-warning` (pending review). These are fully merged into main and can be deleted:
   `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
-- **In progress:** nothing.
+- **In progress:** v4.8.33 on `fix/v4.8.33-inverse-intersection-warning`, approved inverse display and weak-angle warning; awaiting CI and Claude review. Main remains v4.8.32 (notes commit `2eb8543`).
 
 ## Waiting on Michael
 
 - **Android spot-check of v4.8.32:** run one distance-distance intersection and one offset point on the phone.
-- **Inverse between vertically stacked points** (same N/E, different elevation) shows Azimuth 0°00'00" and Grade 0.00%. Display only. Proposed fix: show "—". Not approved yet.
-- **Four-point intersection with nearly parallel lines** returns far-off points with no warning (one test gave a point 10 billion ft away). The absolute parallel threshold only matters for lines shorter than about an inch. A weak-angle warning would be a new feature. Not approved yet.
 - **International-foot jobs anchored before 4.8.31** get a one-time notice to re-anchor; nothing moves automatically. Michael has not said whether he would prefer an automatic re-anchor.
 
 ## Known gaps (not bugs, not scheduled)
@@ -50,6 +48,7 @@ When Michael says "Check HANDOFF.md", start here.
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
 
+- **2026-12-16, ChatGPT:** v4.8.33 on `fix/v4.8.33-inverse-intersection-warning` (base `2eb8543`). Approved fixes: `cogoInverse` displays a dash for azimuth and grade at zero horizontal distance; `intFourPoint` warns for acute crossing angles below 5 degrees, preserves coordinates and save option, leaves existing parallel rejection unchanged. Added 10 regression checks. Anchor counts verified; CI and old/new regression execution pending. Claude to review full diff, run all harnesses and old/new tests, then await owner merge approval. International-foot anchoring unchanged.
 - **2026-12-16, Claude:** Added this file plus `AGENTS.md` and `CLAUDE.md` (pointers here). `_redirects` sends those three paths to `/` so they are not readable on the live site. No app change, no version bump.
 - **2026-12-16, Claude:** Reviewed ChatGPT's v4.8.32 and merged it with Michael's approval (fast-forward to `e2d1009`).
   The full diff was read. 1,325 harness checks reproduced. A 3,600-case fuzz drove the real tools to the save step and compared each result with a 60-digit reference: the correct solution count in every case, Sol 1/Sol 2 order preserved, worst error 1.2e-9 ft. Ordinary crossings are unchanged from 4.8.31. Consolidating into `_circleIntersectionSolutions` was judged sound.

@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.32">
+<meta name="application-name" content="ChainLink-v4.8.33">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.32</title>
+<title>ChainLink Survey v4.8.33</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.32";
+const APP_VERSION = "4.8.33";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -8467,12 +8467,12 @@ function cogoInverse(){
     const hd=Math.hypot(dE,dN);
     let az=Math.atan2(dE,dN)*180/Math.PI;if(az<0)az+=360;
     const slope=Math.hypot(hd,dZ);
-    const grade=hd>0?(dZ/hd)*100:0;
+    const grade=hd>0?(dZ/hd)*100:null;
     const u=units;
     showResult("Inverse #"+pa.Point+"→#"+pb.Point,[
       {lbl:"ΔN:",val:dN.toFixed(3)+" "+u},{lbl:"ΔE:",val:dE.toFixed(3)+" "+u},{lbl:"ΔZ:",val:dZ.toFixed(3)+" "+u},
-      {lbl:"Azimuth:",val:fmtBrg(az)},{lbl:"Horiz D:",val:hd.toFixed(3)+" "+u},
-      {lbl:"Slope D:",val:slope.toFixed(3)+" "+u},{lbl:"Grade:",val:grade.toFixed(2)+"%"},
+      {lbl:"Azimuth:",val:hd>0?fmtBrg(az):"—"},{lbl:"Horiz D:",val:hd.toFixed(3)+" "+u},
+      {lbl:"Slope D:",val:slope.toFixed(3)+" "+u},{lbl:"Grade:",val:grade===null?"—":grade.toFixed(2)+"%"},
     ],[
       {txt:"Save Midpoint",cls:"blue",fn:()=>_saveCogoPoint({Northing:(pa.Northing+pb.Northing)/2,Easting:(pa.Easting+pb.Easting)/2,Elevation:(pa.Elevation+pb.Elevation)/2},pa.Point,pb.Point,"MID")},
       {txt:"Stakeout to #"+pb.Point,cls:"ok",fn:()=>_doStakeout(pb,"#"+pb.Point)},
@@ -8618,6 +8618,9 @@ function intFourPoint(){
       return alert("A line has zero length — pick two distinct points for each line.");
     const denom=d1E*d2N-d1N*d2E;
     if(Math.abs(denom)<1e-10){alert("Lines are parallel.");return;}
+    // Acute crossing angle, independent of baseline length or direction.
+    const crossingAngle=Math.atan2(Math.abs(denom),Math.abs(d1E*d2E+d1N*d2N))*180/Math.PI;
+    const weakAngle=crossingAngle<5;
     const t=((p3.Easting-p1.Easting)*d2N-(p3.Northing-p1.Northing)*d2E)/denom;
     const ei=p1.Easting+t*d1E, ni=p1.Northing+t*d1N;
     tempGeom=tempGeom.filter(g=>g._pick!==true);
@@ -8628,6 +8631,7 @@ function intFourPoint(){
     zoomToPoints([{E:p1.Easting,N:p1.Northing},{E:p3.Easting,N:p3.Northing},{E:ei,N:ni}]);
     showResult("Four-Point Intersection",[
       {lbl:"N:",val:ni.toFixed(4)},{lbl:"E:",val:ei.toFixed(4)},
+      ...(weakAngle?[{lbl:"⚠ Check:",val:"Weak intersection angle ("+crossingAngle.toFixed(4)+"°). Small line errors can cause large position errors. Verify before saving."}]:[]),
     ],[
       {txt:"Save as Point",cls:"ok",fn:()=>{tempGeom=[];tempIntersections=[];plotPoints();_promptSaveInt(ei,ni,p1.Point,p3.Point)}},
       {txt:"Cancel",cls:"",fn:()=>{tempGeom=[];tempIntersections=[];plotPoints()}},

@@ -708,6 +708,39 @@ console.log('— 4.8.32: degenerate geometry and scale-aware tangencies —');
   t('arc–line: 96 rotated exact tangencies at three scales',!bad,bad);
 }
 
+
+console.log('— 4.8.33: inverse display and weak intersection geometry —');
+{
+  const a=boot();
+  const run=(tool,coords)=>J(a,`(function(){
+    points=${JSON.stringify(coords.map(([Easting,Northing,Elevation=0],i)=>({Point:i+1,Easting,Northing,Elevation})))};
+    let rows=[],buttons=[],alerts=[];
+    _pickPoints=(n,prompt,cb)=>cb(points.slice(0,n));
+    showResult=(title,r,b)=>{rows=r;buttons=b.map(x=>x.txt);};
+    alert=m=>alerts.push(m);plotPoints=()=>{};zoomToPoints=()=>{};
+    ${tool}();
+    return JSON.stringify({rows,buttons,alerts});
+  })()`);
+  const val=(r,k)=>(r.rows.find(x=>x.lbl===k)||{}).val;
+  for(const z of [20,-20,0]){
+    const r=run('cogoInverse',[[10000,10000,100],[10000,10000,100+z]]);
+    t('zero horizontal inverse, delta Z '+z,val(r,'Azimuth:')==='—'&&val(r,'Grade:')==='—'&&parseFloat(val(r,'Slope D:'))===Math.abs(z)&&r.buttons.includes('Save Midpoint'),r);
+  }
+  const normal=run('cogoInverse',[[0,0,0],[0,100,10]]);
+  t('ordinary inverse retains azimuth and grade',val(normal,'Azimuth:')!=='—'&&val(normal,'Grade:')==='10.00%',normal);
+  for(const scale of [1,1000]){
+    for(const reverse of [false,true]){
+      const c=[0,10*scale],d=[100*scale,11*scale];
+      const r=run('intFourPoint',[[0,0],[100*scale,0],...(reverse?[d,c]:[c,d])]);
+      t('weak angle warning, scale '+scale+' reversed '+reverse,/Weak intersection angle/.test(val(r,'⚠ Check:'))&&near(parseFloat(val(r,'E:')),-1000*scale,1e-4)&&r.buttons.includes('Save as Point'),r);
+    }
+  }
+  const good=run('intFourPoint',[[0,0],[100,0],[50,-50],[50,50]]);
+  t('right angle intersection has no warning',!val(good,'⚠ Check:')&&parseFloat(val(good,'E:'))===50,good);
+  const parallel=run('intFourPoint',[[0,0],[100,0],[0,10],[100,10]]);
+  t('parallel lines still rejected',parallel.alerts.some(x=>/parallel/.test(x))&&parallel.rows.length===0,parallel);
+}
+
 (async()=>{
   console.log('— 4.8.25: the folder copy gets the last change before a job switch —');
   const a=boot();
