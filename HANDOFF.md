@@ -31,7 +31,7 @@ When Michael says "Check HANDOFF.md", start here.
 - **Live:** v4.8.33 (app commit `e6253e2`), merged to main with Michael's approval. **Next version:** 4.8.34.
 - **Open branches:** none with pending work. These are fully merged into main and can be deleted:
   `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
-- **In progress:** nothing.
+- **In progress:** `fix/v4.8.34-deed-fit-preview` tentative v4.8.34 deed fit preview/guards; review pending. Owner approved all six reliability items; remaining backup rotation, concurrent edit protection, resection/elevation audit and arc generation not implemented.
 
 ## Waiting on Michael
 
@@ -49,6 +49,7 @@ When Michael says "Check HANDOFF.md", start here.
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
 
+- **2026-12-16, ChatGPT:** Tentative v4.8.34 deed fit changes (`3b24252`, branch `fix/v4.8.34-deed-fit-preview`): reject cross-record and coincident/nonfinite baselines, preview rotation/translation/residual before applying, check job state at confirmation, scope rotation/translation to selected record, retain undo. Three version markers bumped. No regression tests added or run yet; Claude must independently verify scope, preview/cancel, stale state and undo, add old/new regression tests and run all harnesses before recommending merge. Remaining four approved reliability items not implemented. No main changes.
 - **2026-12-16, Claude:** Merged v4.8.33 (PR #1) into main by fast-forward, with Michael's approval. The live version is now 4.8.33.
 - **2026-12-16, Claude:** Reviewed v4.8.33 (`e6253e2`, PR #1). Recommends merging.
   - The full diff was read: 3 files; version bumped in all three places.
