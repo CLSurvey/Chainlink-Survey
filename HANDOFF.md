@@ -31,10 +31,11 @@ When Michael says "Check HANDOFF.md", start here.
 - **Live:** v4.8.33 (app commit `e6253e2`), merged to main with Michael's approval. **Next version:** 4.8.34.
 - **Open branches:** none with pending work. These are fully merged into main and can be deleted:
   `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
-- **In progress:** `fix/v4.8.34-deed-fit-preview` tentative v4.8.34 deed fit preview/guards; review pending. Owner approved all six reliability items; remaining backup rotation, concurrent edit protection, resection/elevation audit and arc generation not implemented.
+- **In progress:** `fix/v4.8.34-deed-fit-preview` (PR #2), v4.8.34 deed fit preview and guards. Claude reviewed it and added 10 regression tests. One problem must be fixed before merging: the swing display (see "Waiting on Michael"). Owner approved all six reliability items; remaining backup rotation, concurrent edit protection, resection/elevation audit and arc generation not implemented.
 
 ## Waiting on Michael
 
+- **v4.8.34 (PR #2) swing display, must fix before merging.** The fit now always rotates the selected record (`recordRot`) and never the global swing (`_deedPlot.rot`). In a single-record job the deed is rotated, but the deed panel and "Deed locked in" still show "swing 0.000°". If the surveyor then types a swing of 2°, the deed ends up at 4° (v4.8.33 showed 2° and stayed at 2°). Proposed fix: scope to the record only when the job has more than one record (`_deedRecordIds().length>1`); otherwise rotate globally as before, which gives identical geometry. Add a regression test that the single-record fit shows the swing. Not yet approved, and not yet assigned to Claude or ChatGPT.
 - **Optional follow-ups to v4.8.33 (not approved):** (a) treat horizontal distances that display as 0.000 (under 0.0005) like zero in Inverse, which now shows "—" only for an exact zero; at 0.0004 ft it still shows an azimuth and a grade of 875,000%. (b) Whether to raise the weak-angle warning from 5° to 10–15°.
 - **Android spot-check of v4.8.32/4.8.33:** run one distance-distance intersection, one offset point, and one four-point intersection with shallow lines on the phone.
 - **International-foot jobs anchored before 4.8.31** get a one-time notice to re-anchor; nothing moves automatically. Michael has not said whether he would prefer an automatic re-anchor.
@@ -49,6 +50,14 @@ When Michael says "Check HANDOFF.md", start here.
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
 
+- **2026-12-16, Claude:** Reviewed v4.8.34 (PR #2, `ad7f7fe`). Do not merge until the swing display is fixed.
+  - The full diff was read; version bumped in all three places.
+  - The fit math is correct. With a held corner, 2° rotation and a 0.300 ft residual: the held corner lands exactly, the second corner lies on the measured line with the 100.000 ft record distance held (both within 1e-9 ft), and the reported residual equals the actual gap.
+  - Rotation and translation now touch only the selected record; v4.8.33 also moved the other record.
+  - The preview changes nothing. Cross-record picks and coincident measured points are refused. A job edit, or another copy saving, between preview and Apply is refused with the deed unchanged. Undo restores.
+  - Added a 4.8.34 group of 10 checks to tests/cogo-tests.js: 8 FAIL on 4.8.33 (the other 2 check geometry and undo that were already right) and 10 pass on 4.8.34.
+  - All harnesses pass (1,345 checks), plus the smoke test and the sw.js check.
+  - Problem found: in single-record jobs the swing display reads 0 after a fit (see "Waiting on Michael").
 - **2026-12-16, ChatGPT:** Tentative v4.8.34 deed fit changes (`3b24252`, branch `fix/v4.8.34-deed-fit-preview`): reject cross-record and coincident/nonfinite baselines, preview rotation/translation/residual before applying, check job state at confirmation, scope rotation/translation to selected record, retain undo. Three version markers bumped. No regression tests added or run yet; Claude must independently verify scope, preview/cancel, stale state and undo, add old/new regression tests and run all harnesses before recommending merge. Remaining four approved reliability items not implemented. No main changes.
 - **2026-12-16, Claude:** Merged v4.8.33 (PR #1) into main by fast-forward, with Michael's approval. The live version is now 4.8.33.
 - **2026-12-16, Claude:** Reviewed v4.8.33 (`e6253e2`, PR #1). Recommends merging.
