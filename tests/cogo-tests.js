@@ -794,6 +794,17 @@ console.log('— 4.8.34: two-point deed fit preview, record scope and stale-job 
   J(a,FIT(["100","1","101","2"])); sr(a,'(function(){localStorage.setItem(_jobRevKey(_activeJobId),"othercopy:2");return 1})()');
   const oc=J(a,APPLY);
   t('deed fit: another copy saving in between is refused, deed unchanged', /Job changed/.test(oc.al||"")&&sr(a,ST)===s, oc);
+
+  // one record: the fit turns the deed's swing, so the panel reads it and a typed swing keeps it
+  sr(a,SETUP);
+  sr(a,'(function(){_deedPlot.figures.splice(1);points=points.filter(p=>p.Type!=="Deed"||[100,101,102,103].includes(p.Point));_deedRecompute();_jobRevSeen=_lsGet(_jobRevKey(_activeJobId));return 1})()');
+  J(a,FIT(["100","1","101","2"])); const sa=J(a,APPLY);
+  const AZ='(function(){const v=_deedPlot.figures[0].computed.verts;return JSON.stringify(((Math.atan2(v[1].E-v[0].E,v[1].N-v[0].N)*180/Math.PI)+360)%360)})()';
+  const sw=J(a,'JSON.stringify({rot:_deedPlot.rot||0,az:'+AZ+'})');
+  t('deed fit, one record: the deed swing reads the 2° turn', !sa.al&&near(sw.rot,2,1e-9)&&near(+sw.az,2,1e-9), {sa,sw});
+  sr(a,'(function(){const bp=_deedPlot.figures[0];_deedRotateAbout(bp.pobE,bp.pobN,2-(_deedPlot.rot||0));return 1})()');
+  const sw2=J(a,'JSON.stringify({rot:_deedPlot.rot||0,az:'+AZ+'})');
+  t('… typing swing 2° afterwards keeps the deed at 2°', near(sw2.rot,2,1e-9)&&near(+sw2.az,2,1e-9), sw2);
 }
 
 (async()=>{

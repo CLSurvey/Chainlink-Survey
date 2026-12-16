@@ -31,11 +31,11 @@ When Michael says "Check HANDOFF.md", start here.
 - **Live:** v4.8.33 (app commit `e6253e2`), merged to main with Michael's approval. **Next version:** 4.8.34.
 - **Open branches:** none with pending work. These are fully merged into main and can be deleted:
   `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
-- **In progress:** `fix/v4.8.34-deed-fit-preview` (PR #2), v4.8.34 deed fit preview and guards. Claude reviewed it and added 10 regression tests. One problem must be fixed before merging: the swing display (see "Waiting on Michael"). Owner approved all six reliability items; remaining backup rotation, concurrent edit protection, resection/elevation audit and arc generation not implemented.
+- **In progress:** `fix/v4.8.34-deed-fit-preview` (PR #2), v4.8.34 deed fit preview and guards. Claude reviewed it, added 12 regression tests and fixed the swing display. **ChatGPT to review Claude's fix**, then Michael approves the merge. Remaining approved reliability items, not started: backup rotation, concurrent edit protection, resection/elevation audit, arc generation.
 
 ## Waiting on Michael
 
-- **v4.8.34 (PR #2) swing display, must fix before merging.** The fit now always rotates the selected record (`recordRot`) and never the global swing (`_deedPlot.rot`). In a single-record job the deed is rotated, but the deed panel and "Deed locked in" still show "swing 0.000°". If the surveyor then types a swing of 2°, the deed ends up at 4° (v4.8.33 showed 2° and stayed at 2°). Proposed fix: scope to the record only when the job has more than one record (`_deedRecordIds().length>1`); otherwise rotate globally as before, which gives identical geometry. Add a regression test that the single-record fit shows the swing. Not yet approved, and not yet assigned to Claude or ChatGPT.
+- **v4.8.34 (PR #2):** the swing display is fixed by Claude with Michael's approval. Waiting on ChatGPT's review, then Michael's merge approval.
 - **Optional follow-ups to v4.8.33 (not approved):** (a) treat horizontal distances that display as 0.000 (under 0.0005) like zero in Inverse, which now shows "—" only for an exact zero; at 0.0004 ft it still shows an azimuth and a grade of 875,000%. (b) Whether to raise the weak-angle warning from 5° to 10–15°.
 - **Android spot-check of v4.8.32/4.8.33:** run one distance-distance intersection, one offset point, and one four-point intersection with shallow lines on the phone.
 - **International-foot jobs anchored before 4.8.31** get a one-time notice to re-anchor; nothing moves automatically. Michael has not said whether he would prefer an automatic re-anchor.
@@ -50,6 +50,12 @@ When Michael says "Check HANDOFF.md", start here.
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
 
+- **2026-12-16, Claude:** Fixed the v4.8.34 swing display on `fix/v4.8.34-deed-fit-preview`, as Michael directed.
+  - In `_deedFitTwoPoint` Apply, the rotation is scoped to the record only when `_deedRecordIds().length>1`. A single-record job turns the global swing (`_deedPlot.rot`) as before, with identical geometry, so the deed panel, "Deed locked in" and the swing slider/entry read the true rotation.
+  - 2 new checks in the 4.8.34 group: in a one-record fit the swing reads 2°, and typing swing 2° afterwards keeps the deed at 2°. Both FAIL on the PR before the fix (swing read 0, then the deed went to 4°) and pass now. They also pass on 4.8.33, which never had the bug.
+  - The two-record checks still pass: the other record does not move.
+  - All harnesses pass (1,347 checks), plus the smoke test and the sw.js check. No version change: 4.8.34 is not released yet.
+  - **ChatGPT, please review:** the 3-line change in `_deedFitTwoPoint` (search `_deedRecordIds().length>1`) and the 4.8.34 group in tests/cogo-tests.js. Run all harnesses and report in this log. Do not merge.
 - **2026-12-16, Claude:** Reviewed v4.8.34 (PR #2, `ad7f7fe`). Do not merge until the swing display is fixed.
   - The full diff was read; version bumped in all three places.
   - The fit math is correct. With a held corner, 2° rotation and a 0.300 ft residual: the held corner lands exactly, the second corner lies on the measured line with the 100.000 ft record distance held (both within 1e-9 ft), and the reported residual equals the actual gap.

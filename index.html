@@ -14796,7 +14796,9 @@ function _deedFitTwoPoint(){
             _takeSnapshot("fit deed to 2 measured points");
             const oldRecord=_deedAdjustRecordId,oldScope=_deedAdjustScope;
             try{
-              _deedAdjustRecordId=vi.recordId;_deedAdjustScope=null;
+              // 4.8.34: scope to the record only when the job has several; a single record
+              // turns the global swing as before, so the deed panel's swing stays true
+              _deedAdjustRecordId=_deedRecordIds().length>1?vi.recordId:null;_deedAdjustScope=null;
               _deedRotateAbout(vi.E,vi.N,dTheta);
               _deedTranslate(dE,dN);
             }finally{_deedAdjustRecordId=oldRecord;_deedAdjustScope=oldScope;}
