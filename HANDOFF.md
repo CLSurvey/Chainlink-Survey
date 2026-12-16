@@ -31,10 +31,12 @@ When Michael says "Check HANDOFF.md", start here.
 - **Live:** v4.8.32, main at `e2d1009`. **Next version:** 4.8.33.
 - **Open branches:** `fix/v4.8.33-inverse-intersection-warning` (pending review). These are fully merged into main and can be deleted:
   `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
-- **In progress:** v4.8.33 on `fix/v4.8.33-inverse-intersection-warning`, approved inverse display and weak-angle warning; awaiting CI and Claude review. Main remains v4.8.32 (notes commit `2eb8543`).
+- **In progress:** v4.8.33 on `fix/v4.8.33-inverse-intersection-warning` (PR #1): inverse display and weak-angle warning. Claude reviewed it and recommends merging; waiting on Michael's approval. Main remains v4.8.32 (notes commit `2eb8543`).
 
 ## Waiting on Michael
 
+- **Merge approval for v4.8.33 (PR #1).** Claude recommends merging as is.
+- **Optional follow-ups to v4.8.33 (not approved):** (a) treat horizontal distances that display as 0.000 (under 0.0005) like zero in Inverse, which now shows "—" only for an exact zero; at 0.0004 ft it still shows an azimuth and a grade of 875,000%. (b) Whether to raise the weak-angle warning from 5° to 10–15°.
 - **Android spot-check of v4.8.32:** run one distance-distance intersection and one offset point on the phone.
 - **International-foot jobs anchored before 4.8.31** get a one-time notice to re-anchor; nothing moves automatically. Michael has not said whether he would prefer an automatic re-anchor.
 
@@ -48,6 +50,13 @@ When Michael says "Check HANDOFF.md", start here.
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
 
+- **2026-12-16, Claude:** Reviewed v4.8.33 (`e6253e2`, PR #1). Recommends merging.
+  - The full diff was read: 3 files; version bumped in all three places.
+  - All harnesses pass: 1,335 checks, plus the smoke test and the sw.js check. The 10 new cogo-tests checks give 7 FAIL on 4.8.32 (the other 3 are guards that pass on both) and 10 pass on 4.8.33.
+  - Independent fuzz of 3,000 random line pairs at local and SPC scale: the warning shows exactly when the acute angle is under 5°, the angle shown is within 0.00005°, and the intersection coordinates are identical to 4.8.32.
+  - The angle formula atan2(|cross|, |dot|) is correct and independent of line length and direction.
+  - On the 5° threshold, the position error multiplier is 1/sin(angle): about 11.5× at 5°, 5.8× at 10°, 3.9× at 15° and 2× at 30°. 5° flags only extreme geometry and avoids nagging on legitimate shallow deed lines. Raising it is the owner's call.
+  - Non-blocking: Inverse treats only an exact zero as vertical (see "Waiting on Michael").
 - **2026-12-16, ChatGPT:** v4.8.33 on `fix/v4.8.33-inverse-intersection-warning` (base `2eb8543`). Approved fixes: `cogoInverse` displays a dash for azimuth and grade at zero horizontal distance; `intFourPoint` warns for acute crossing angles below 5 degrees, preserves coordinates and save option, leaves existing parallel rejection unchanged. Added 10 regression checks. Anchor counts verified; CI and old/new regression execution pending. Claude to review full diff, run all harnesses and old/new tests, then await owner merge approval. International-foot anchoring unchanged.
 - **2026-12-16, Claude:** Added this file plus `AGENTS.md` and `CLAUDE.md` (pointers here). `_redirects` sends those three paths to `/` so they are not readable on the live site. No app change, no version bump.
 - **2026-12-16, Claude:** Reviewed ChatGPT's v4.8.32 and merged it with Michael's approval (fast-forward to `e2d1009`).
