@@ -28,16 +28,15 @@ When Michael says "Check HANDOFF.md", start here.
 
 ## Current state (2026-12-16)
 
-- **Live:** v4.8.32, main at `e2d1009`. **Next version:** 4.8.33.
-- **Open branches:** `fix/v4.8.33-inverse-intersection-warning` (pending review). These are fully merged into main and can be deleted:
-  `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
-- **In progress:** v4.8.33 on `fix/v4.8.33-inverse-intersection-warning` (PR #1): inverse display and weak-angle warning. Claude reviewed it and recommends merging; waiting on Michael's approval. Main remains v4.8.32 (notes commit `2eb8543`).
+- **Live:** v4.8.33 (app commit `e6253e2`), merged to main with Michael's approval. **Next version:** 4.8.34.
+- **Open branches:** none with pending work. These are fully merged into main and can be deleted:
+  `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
+- **In progress:** nothing.
 
 ## Waiting on Michael
 
-- **Merge approval for v4.8.33 (PR #1).** Claude recommends merging as is.
 - **Optional follow-ups to v4.8.33 (not approved):** (a) treat horizontal distances that display as 0.000 (under 0.0005) like zero in Inverse, which now shows "—" only for an exact zero; at 0.0004 ft it still shows an azimuth and a grade of 875,000%. (b) Whether to raise the weak-angle warning from 5° to 10–15°.
-- **Android spot-check of v4.8.32:** run one distance-distance intersection and one offset point on the phone.
+- **Android spot-check of v4.8.32/4.8.33:** run one distance-distance intersection, one offset point, and one four-point intersection with shallow lines on the phone.
 - **International-foot jobs anchored before 4.8.31** get a one-time notice to re-anchor; nothing moves automatically. Michael has not said whether he would prefer an automatic re-anchor.
 
 ## Known gaps (not bugs, not scheduled)
@@ -50,6 +49,7 @@ When Michael says "Check HANDOFF.md", start here.
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
 
+- **2026-12-16, Claude:** Merged v4.8.33 (PR #1) into main by fast-forward, with Michael's approval. The live version is now 4.8.33.
 - **2026-12-16, Claude:** Reviewed v4.8.33 (`e6253e2`, PR #1). Recommends merging.
   - The full diff was read: 3 files; version bumped in all three places.
   - All harnesses pass: 1,335 checks, plus the smoke test and the sw.js check. The 10 new cogo-tests checks give 7 FAIL on 4.8.32 (the other 3 are guards that pass on both) and 10 pass on 4.8.33.
