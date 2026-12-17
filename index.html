@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.33">
+<meta name="application-name" content="ChainLink-v4.8.34">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.33</title>
+<title>ChainLink Survey v4.8.34</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.33";
+const APP_VERSION = "4.8.34";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -14747,7 +14747,7 @@ function _deedPlaceFigures(figs){
 function _deedFitTwoPoint(){
   const map={}; // deed point number -> its current vertex
   _deedPlot.figures.forEach(f=>{
-    (f.ptNums||[]).forEach((n,i)=>{if(f.computed&&f.computed.verts[i])map[n]={E:f.computed.verts[i].E,N:f.computed.verts[i].N};});
+    (f.ptNums||[]).forEach((n,i)=>{if(f.computed&&f.computed.verts[i])map[n]={E:f.computed.verts[i].E,N:f.computed.verts[i].N,recordId:f.recordId||"deed-1"};});
   });
   const nums=_deedPlot.ptNums||[];
   const toRef=v=>{const n=parseInt(v,10);return map[n]?{pt:map[n],n}:null;};
@@ -14769,27 +14769,42 @@ function _deedFitTwoPoint(){
           if(!B){alert("Point "+pb+" not found.");return;}
           const vi=I.pt, vj=J.pt;
           if(A.Type==="Deed"||B.Type==="Deed"){alert("Pick measured field points, not cyan deed points.");return;}
+          if(vi.recordId!==vj.recordId){alert("Choose two corners of the same deed record.");return;}
+          const dRec=Math.hypot(vj.E-vi.E,vj.N-vi.N);
+          const dMeas=Math.hypot(B.Easting-A.Easting,B.Northing-A.Northing);
+          if(!Number.isFinite(dRec)||!Number.isFinite(dMeas)||dRec<=0||dMeas<=0){alert("Both baselines must have distinct, finite coordinates.");return;}
           const azRec=Math.atan2(vj.E-vi.E,vj.N-vi.N)*180/Math.PI;
           const azMeas=Math.atan2(B.Easting-A.Easting,B.Northing-A.Northing)*180/Math.PI;
           const dTheta=((azMeas-azRec+180)%360+360)%360-180;
-          // rotate the entire record (all figures) about corner I, then
-          // translate so corner I lands exactly on A. Distances are not scaled.
-          try{_takeSnapshot("fit deed to 2 measured points");}catch(e){}
-          _deedRotateAbout(vi.E,vi.N,dTheta);
-          _deedTranslate(A.Easting-vi.E,A.Northing-vi.N);
-          let vj2=null;
-          _deedPlot.figures.forEach(f=>{(f.ptNums||[]).forEach((n,i2)=>{if(n===J.n&&f.computed)vj2=f.computed.verts[i2];});});
-          const resid=vj2?Math.hypot(vj2.E-B.Easting,vj2.N-B.Northing):0;
-          const dRec=Math.hypot(vj.E-vi.E,vj.N-vi.N);
-          const dMeas=Math.hypot(B.Easting-A.Easting,B.Northing-A.Northing);
-          saveData();
-          showResult("📜 Deed fit to found points",[
+          const dE=A.Easting-vi.E,dN=A.Northing-vi.N;
+          const resid=Math.abs(dMeas-dRec);
+          const jobAtPreview=_activeJobId, revAtPreview=_jobRevSeen;
+          const stateAtPreview=JSON.stringify(_jobCapture());
+          const rows=[
             {lbl:"Held:",val:"deed pt #"+I.n+" ON pt #"+A.Point},
-            {lbl:"Rotated:",val:dTheta.toFixed(4)+"° (total swing "+_deedPlot.rot.toFixed(4)+"°)"},
-            {lbl:"Record #"+I.n+"→#"+J.n+":",val:dRec.toFixed(2)+" "+units},
-            {lbl:"Measured:",val:dMeas.toFixed(2)+" "+units+"  (Δ "+(dMeas-dRec>=0?"+":"")+(dMeas-dRec).toFixed(2)+")"},
-            {lbl:"Residual at #"+J.n+":",val:resid.toFixed(2)+" "+units+" — record distance HELD, not scaled"},
-            ...((A.Type==="GPS"||B.Type==="GPS")?[{lbl:"⚠ Note:",val:"a control point is GPS-grade (±10-30 "+units+") — fit is for recon; residual is not meaningful for judging the deed"}]:[])]);
+            {lbl:"Rotation:",val:dTheta.toFixed(4)+"°"},
+            {lbl:"Translation E / N:",val:dE.toFixed(3)+" / "+dN.toFixed(3)+" "+units},
+            {lbl:"Record distance:",val:dRec.toFixed(3)+" "+units},
+            {lbl:"Measured distance:",val:dMeas.toFixed(3)+" "+units},
+            {lbl:"Residual at #"+J.n+":",val:resid.toFixed(3)+" "+units+" — record distance held, not scaled"},
+            ...((A.Type==="GPS"||B.Type==="GPS")?[{lbl:"⚠ Note:",val:"Phone GPS control is for reconnaissance; do not judge deed accuracy from this residual."}]:[])
+          ];
+          showResult("Preview deed fit",rows,[{txt:"Apply rigid fit",cls:"ok",fn:()=>{
+            const current=_jobCapture(), previous=JSON.parse(stateAtPreview);
+            delete current.updatedAt;delete previous.updatedAt;
+            if(_activeJobId!==jobAtPreview||_jobRevSeen!==revAtPreview||_jobStale()||JSON.stringify(current)!==JSON.stringify(previous)){alert("Job changed. Recalculate the fit.");return;}
+            _takeSnapshot("fit deed to 2 measured points");
+            const oldRecord=_deedAdjustRecordId,oldScope=_deedAdjustScope;
+            try{
+              // 4.8.34: scope to the record only when the job has several; a single record
+              // turns the global swing as before, so the deed panel's swing stays true
+              _deedAdjustRecordId=_deedRecordIds().length>1?vi.recordId:null;_deedAdjustScope=null;
+              _deedRotateAbout(vi.E,vi.N,dTheta);
+              _deedTranslate(dE,dN);
+            }finally{_deedAdjustRecordId=oldRecord;_deedAdjustScope=oldScope;}
+            saveData();
+            showResult("Deed fit applied",rows);
+          }}]);
         });
       });
     });

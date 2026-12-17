@@ -741,6 +741,72 @@ console.log('— 4.8.33: inverse display and weak intersection geometry —');
   t('parallel lines still rejected',parallel.alerts.some(x=>/parallel/.test(x))&&parallel.rows.length===0,parallel);
 }
 
+
+console.log('— 4.8.34: two-point deed fit preview, record scope and stale-job guard —');
+{
+  const a=boot();
+  // Deed 1: 100 ft square from (5000,5000); Deed 2: 50 ft square from (6000,5000). Measured: corner #100 held
+  // on pt 1, corner #101 (record 100.000 ft due north) toward pt 2 at 100.300 ft, 2° clockwise.
+  const A=[5010.123,5020.456],th=2*Math.PI/180,B=[A[0]+100.3*Math.sin(th),A[1]+100.3*Math.cos(th)];
+  const SETUP=`(function(){units="ft";points=[];plotConnections=[];pointCounter=100;_deedPlot=null;_snapshots=[];undoStack=[];
+    confirmDialog=(m,cb)=>cb(true);alphaInput=(l,d,cb)=>cb(d);
+    _deedSet(parseDeedText("Beginning; thence North 100 feet; thence East 100 feet; thence South 100 feet; thence West 100 feet to the beginning."),5000,5000);
+    _deedPlot.figures[0].recordId="deed-1";_deedPlot.figures[0].recordName="Deed 1";_deedPlot.figures[0].recordRot=0;
+    _deedPlot.figures.push({kind:"boundary",name:"Boundary",calls:parseDeedText("Beginning; thence North 50 feet; thence East 50 feet; thence South 50 feet; thence West 50 feet to the beginning."),
+      pobE:6000,pobN:5000,ptNums:[],statedAcres:null,recordId:"deed-2",recordName:"Deed 2",recordRot:0});
+    _deedRecompute();
+    points.push({Point:1,Easting:${A[0]},Northing:${A[1]},Elevation:0,Type:"Control",Flag:""},{Point:2,Easting:${B[0]},Northing:${B[1]},Elevation:0,Type:"Control",Flag:""},
+                {Point:3,Easting:${A[0]},Northing:${A[1]},Elevation:0,Type:"Control",Flag:""});
+    saveData();return "ok";})()`;
+  const ST=`JSON.stringify(_deedPlot.figures.map(f=>({rec:f.recordId,pob:[f.pobE,f.pobN],rot:f.recordRot||0,v:f.computed.verts.map(v=>[v.E,v.N])})).concat([{rot:_deedPlot.rot||0}]))`;
+  const CAP=`JSON.stringify(_jobCapture(),(k,v)=>k==="updatedAt"?undefined:v)`;
+  const FIT=ans=>`(function(){let q=${JSON.stringify(ans)};window.__res=null;window.__al=null;
+    calculatorInput=(l,d,cb)=>cb(q.length?q.shift():d);showResult=(t,r,b)=>{window.__res={t,rows:(r||[]).map(x=>x.lbl+" "+x.val),btns:b||[]}};alert=m=>{window.__al=String(m)};
+    _deedFitTwoPoint();return JSON.stringify({rows:window.__res&&window.__res.rows,apply:!!(window.__res&&window.__res.btns.some(b=>/Apply/.test(b.txt))),al:window.__al});})()`;
+  const APPLY=`(function(){const b=(window.__res&&window.__res.btns||[]).find(x=>/Apply/.test(x.txt));if(!b)return JSON.stringify({noApply:true});window.__al=null;b.fn();return JSON.stringify({al:window.__al});})()`;
+
+  sr(a,SETUP); const s0=sr(a,ST), c0=sr(a,CAP);
+  const pv=J(a,FIT(["100","1","101","2"]));
+  t('deed fit: preview offers Apply and changes nothing', pv&&pv.apply&&sr(a,CAP)===c0&&sr(a,ST)===s0, pv);
+  t('… preview reports 2° rotation and the 0.300 ft residual', pv&&pv.rows&&pv.rows.some(r=>/Rotation: 2\.0000°/.test(r))&&pv.rows.some(r=>/Residual at #101: 0\.300/.test(r)), pv);
+  const ap=J(a,APPLY), s1=J(a,ST);
+  const f1=s1&&s1[0], P0=f1&&f1.v[0], P1=f1&&f1.v[1];
+  t('deed fit applied: held corner lands exactly on the measured point', !ap.al&&!ap.noApply&&P0&&near(P0[0],A[0],1e-9)&&near(P0[1],A[1],1e-9), {ap,P0});
+  const along=P1&&Math.hypot(P1[0]-A[0],P1[1]-A[1]), off=P1&&((B[0]-A[0])*(P1[1]-A[1])-(B[1]-A[1])*(P1[0]-A[0]))/100.3, gap=P1&&Math.hypot(P1[0]-B[0],P1[1]-B[1]);
+  t('… second corner on the measured line, record distance held, gap = reported residual', near(along,100,1e-9)&&near(off,0,1e-9)&&near(gap,0.3,1e-9), {along,off,gap});
+  t('… the other deed record did not move', s1&&JSON.stringify(s1[1])===JSON.stringify(J(a,s0)[1]), s1&&s1[1]);
+  sr(a,'undo()');
+  t('… undo restores the deed', sr(a,ST)===s0);
+
+  sr(a,SETUP); let s=sr(a,ST);
+  const cr=J(a,FIT(["100","1","105","2"]));
+  t('deed fit: corners from two different records are refused', /same deed record/.test(cr.al||"")&&sr(a,ST)===s, cr);
+  sr(a,SETUP); s=sr(a,ST);
+  const co=J(a,FIT(["100","1","101","3"]));
+  t('deed fit: two measured points at the same spot are refused', /distinct, finite/.test(co.al||"")&&sr(a,ST)===s, co);
+
+  sr(a,SETUP); s=sr(a,ST);
+  J(a,FIT(["100","1","101","2"])); sr(a,'(function(){points.push({Point:9,Easting:1,Northing:1,Elevation:0,Type:"Shot",Flag:""});return 1})()');
+  const ch=J(a,APPLY);
+  t('deed fit: a job change between preview and Apply is refused, deed unchanged', /Job changed/.test(ch.al||"")&&JSON.stringify(J(a,ST))===JSON.stringify(J(a,s)), ch);
+  sr(a,SETUP); s=sr(a,ST);
+  sr(a,'(function(){_activeJobId=_activeJobId||"fitjob";_jobRamLive=true;_jobPendingNew=false;_jobRevSeen="mine:1";localStorage.setItem(_jobRevKey(_activeJobId),"mine:1");return 1})()');
+  J(a,FIT(["100","1","101","2"])); sr(a,'(function(){localStorage.setItem(_jobRevKey(_activeJobId),"othercopy:2");return 1})()');
+  const oc=J(a,APPLY);
+  t('deed fit: another copy saving in between is refused, deed unchanged', /Job changed/.test(oc.al||"")&&sr(a,ST)===s, oc);
+
+  // one record: the fit turns the deed's swing, so the panel reads it and a typed swing keeps it
+  sr(a,SETUP);
+  sr(a,'(function(){_deedPlot.figures.splice(1);points=points.filter(p=>p.Type!=="Deed"||[100,101,102,103].includes(p.Point));_deedRecompute();_jobRevSeen=_lsGet(_jobRevKey(_activeJobId));return 1})()');
+  J(a,FIT(["100","1","101","2"])); const sa=J(a,APPLY);
+  const AZ='(function(){const v=_deedPlot.figures[0].computed.verts;return JSON.stringify(((Math.atan2(v[1].E-v[0].E,v[1].N-v[0].N)*180/Math.PI)+360)%360)})()';
+  const sw=J(a,'JSON.stringify({rot:_deedPlot.rot||0,az:'+AZ+'})');
+  t('deed fit, one record: the deed swing reads the 2° turn', !sa.al&&near(sw.rot,2,1e-9)&&near(+sw.az,2,1e-9), {sa,sw});
+  sr(a,'(function(){const bp=_deedPlot.figures[0];_deedRotateAbout(bp.pobE,bp.pobN,2-(_deedPlot.rot||0));return 1})()');
+  const sw2=J(a,'JSON.stringify({rot:_deedPlot.rot||0,az:'+AZ+'})');
+  t('… typing swing 2° afterwards keeps the deed at 2°', near(sw2.rot,2,1e-9)&&near(+sw2.az,2,1e-9), sw2);
+}
+
 (async()=>{
   console.log('— 4.8.25: the folder copy gets the last change before a job switch —');
   const a=boot();

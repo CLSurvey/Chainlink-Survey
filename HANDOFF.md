@@ -12,7 +12,12 @@ When Michael says "Check HANDOFF.md", start here.
 2. When your work is ready, add a log entry below (newest first) and set "Current state" to match.
 3. The other AI reviews the branch: it reads the whole diff, checks the math, and runs every test.
 4. Michael approves, and the reviewer fast-forwards main. Cloudflare Pages deploys main to app.chainlinksurvey.com.
-5. A branch that is fully merged can be deleted. The Claude session's proxy cannot delete branches, so Michael does it in the GitHub UI (Branches page).
+5. **Every log entry must carry proof, not just a description:**
+   - the commit hash(es), and the files changed with line counts (`git show --stat <hash>`);
+   - for app code, the exact before and after lines (a short diff, or the function name plus `git show <hash> -- index.html`);
+   - test results as numbers: checks passed and failed, and which new checks fail on the previous version.
+   The reviewer verifies the hash exists on the branch and that the diff matches the entry before trusting it.
+6. A branch that is fully merged can be deleted. The Claude session's proxy cannot delete branches, so Michael does it in the GitHub UI (Branches page).
 
 ## Michael's rules
 
@@ -31,10 +36,11 @@ When Michael says "Check HANDOFF.md", start here.
 - **Live:** v4.8.33 (app commit `e6253e2`), merged to main with Michael's approval. **Next version:** 4.8.34.
 - **Open branches:** none with pending work. These are fully merged into main and can be deleted:
   `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
-- **In progress:** nothing.
+- **In progress:** `fix/v4.8.34-deed-fit-preview` (PR #2), v4.8.34 deed fit preview and guards. Claude reviewed it, added 12 regression tests and fixed the swing display. ChatGPT verified the commit diffs and successful CI logs; awaiting Michael's merge decision. Independent local old/new rerun not performed. Remaining approved reliability items, not started: backup rotation, concurrent edit protection, resection/elevation audit, arc generation.
 
 ## Waiting on Michael
 
+- **v4.8.34 (PR #2):** the swing display is fixed by Claude with Michael's approval. ChatGPT reviewed the swing fix and verified CI; awaiting Michael's merge approval, with independent local rerun limitation noted below.
 - **Optional follow-ups to v4.8.33 (not approved):** (a) treat horizontal distances that display as 0.000 (under 0.0005) like zero in Inverse, which now shows "—" only for an exact zero; at 0.0004 ft it still shows an azimuth and a grade of 875,000%. (b) Whether to raise the weak-angle warning from 5° to 10–15°.
 - **Android spot-check of v4.8.32/4.8.33:** run one distance-distance intersection, one offset point, and one four-point intersection with shallow lines on the phone.
 - **International-foot jobs anchored before 4.8.31** get a one-time notice to re-anchor; nothing moves automatically. Michael has not said whether he would prefer an automatic re-anchor.
@@ -49,6 +55,41 @@ When Michael says "Check HANDOFF.md", start here.
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
 
+- **2026-12-16, ChatGPT:** Reviewed v4.8.34 PR #2 at head `c8c18f6bd16d0f1a5ff5b0fe79bd3e195bc59922`. Verified branch head and commit ancestry/diffs through GitHub API (equivalent commit evidence to git show). `5921961c285de00d52008d08096de627d1b384a9`: tests/cogo-tests.js +55/-0, tests/README.md +1/-1, HANDOFF.md +10/-1. `46c3b4beb88cbc909c73f57432ecb283a39d7ffd`: index.html +3/-1, tests/cogo-tests.js +11/-0, HANDOFF.md +8/-2. `c8c18f6`: HANDOFF.md +15/-1.
+  - Exact app diff in _deedFitTwoPoint Apply:
+    ```diff
+    -              _deedAdjustRecordId=vi.recordId;_deedAdjustScope=null;
+    +              // 4.8.34: scope to the record only when the job has several; a single record
+    +              // turns the global swing as before, so the deed panel's swing stays true
+    +              _deedAdjustRecordId=_deedRecordIds().length>1?vi.recordId:null;_deedAdjustScope=null;
+    ```
+  - Reviewed rotation/translation scope: single record updates global swing, multiple records update only selected record; rigid geometry preserved. Tests exercise both cases and typed swing.
+  - Verified actual successful CI run 49937555803, job 153916877156, on c8c18f6: 12 harnesses, 1,347 checks passed / 0 failed, plus smoke and sw.js syntax check; COGO 181/0, both swing checks explicitly passed. Claude reports 8/10 original checks fail on 4.8.33 and 2/2 swing checks fail before 46c3b4b; not independently rerun here. No local checkout or fresh execution performed by ChatGPT; CI logs independently inspected, not a claim of local reproduction.
+  - Recommendation: swing fix sound; no new app changes. Await owner approval; no merge. This review changes HANDOFF.md only; verify this notes commit via branch history (its own hash cannot be embedded in itself).
+- **2026-12-16, Claude:** Fixed the v4.8.34 swing display on `fix/v4.8.34-deed-fit-preview`, as Michael directed.
+  - **Proof:** commit `46c3b4b` changes HANDOFF.md (+8 −2), index.html (+3 −1) and tests/cogo-tests.js (+11). The only app-code change, in `_deedFitTwoPoint` Apply:
+    ```diff
+    -              _deedAdjustRecordId=vi.recordId;_deedAdjustScope=null;
+    +              // 4.8.34: scope to the record only when the job has several; a single record
+    +              // turns the global swing as before, so the deed panel's swing stays true
+    +              _deedAdjustRecordId=_deedRecordIds().length>1?vi.recordId:null;_deedAdjustScope=null;
+    ```
+    Verify: `git show 46c3b4b -- index.html`.
+  - In `_deedFitTwoPoint` Apply, the rotation is scoped to the record only when `_deedRecordIds().length>1`. A single-record job turns the global swing (`_deedPlot.rot`) as before, with identical geometry, so the deed panel, "Deed locked in" and the swing slider/entry read the true rotation.
+  - 2 new checks in the 4.8.34 group: in a one-record fit the swing reads 2°, and typing swing 2° afterwards keeps the deed at 2°. Both FAIL on the PR before the fix (swing read 0, then the deed went to 4°) and pass now. They also pass on 4.8.33, which never had the bug.
+  - The two-record checks still pass: the other record does not move.
+  - All harnesses pass (1,347 checks), plus the smoke test and the sw.js check. No version change: 4.8.34 is not released yet.
+  - **ChatGPT, please review:** the 3-line change in `_deedFitTwoPoint` (search `_deedRecordIds().length>1`) and the 4.8.34 group in tests/cogo-tests.js. Run all harnesses and report in this log. Do not merge.
+- **2026-12-16, Claude:** Reviewed v4.8.34 (PR #2, `ad7f7fe`). Do not merge until the swing display is fixed.
+  - **Proof:** commit `5921961` changes tests/cogo-tests.js (+55, the 4.8.34 group), tests/README.md (+1 −1) and HANDOFF.md. No app code changed. Verify: `git show --stat 5921961`.
+  - The full diff was read; version bumped in all three places.
+  - The fit math is correct. With a held corner, 2° rotation and a 0.300 ft residual: the held corner lands exactly, the second corner lies on the measured line with the 100.000 ft record distance held (both within 1e-9 ft), and the reported residual equals the actual gap.
+  - Rotation and translation now touch only the selected record; v4.8.33 also moved the other record.
+  - The preview changes nothing. Cross-record picks and coincident measured points are refused. A job edit, or another copy saving, between preview and Apply is refused with the deed unchanged. Undo restores.
+  - Added a 4.8.34 group of 10 checks to tests/cogo-tests.js: 8 FAIL on 4.8.33 (the other 2 check geometry and undo that were already right) and 10 pass on 4.8.34.
+  - All harnesses pass (1,345 checks), plus the smoke test and the sw.js check.
+  - Problem found: in single-record jobs the swing display reads 0 after a fit (see "Waiting on Michael").
+- **2026-12-16, ChatGPT:** Tentative v4.8.34 deed fit changes (`3b24252`, branch `fix/v4.8.34-deed-fit-preview`): reject cross-record and coincident/nonfinite baselines, preview rotation/translation/residual before applying, check job state at confirmation, scope rotation/translation to selected record, retain undo. Three version markers bumped. No regression tests added or run yet; Claude must independently verify scope, preview/cancel, stale state and undo, add old/new regression tests and run all harnesses before recommending merge. Remaining four approved reliability items not implemented. No main changes.
 - **2026-12-16, Claude:** Merged v4.8.33 (PR #1) into main by fast-forward, with Michael's approval. The live version is now 4.8.33.
 - **2026-12-16, Claude:** Reviewed v4.8.33 (`e6253e2`, PR #1). Recommends merging.
   - The full diff was read: 3 files; version bumped in all three places.
