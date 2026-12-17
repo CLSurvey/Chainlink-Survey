@@ -12,7 +12,12 @@ When Michael says "Check HANDOFF.md", start here.
 2. When your work is ready, add a log entry below (newest first) and set "Current state" to match.
 3. The other AI reviews the branch: it reads the whole diff, checks the math, and runs every test.
 4. Michael approves, and the reviewer fast-forwards main. Cloudflare Pages deploys main to app.chainlinksurvey.com.
-5. A branch that is fully merged can be deleted. The Claude session's proxy cannot delete branches, so Michael does it in the GitHub UI (Branches page).
+5. **Every log entry must carry proof, not just a description:**
+   - the commit hash(es), and the files changed with line counts (`git show --stat <hash>`);
+   - for app code, the exact before and after lines (a short diff, or the function name plus `git show <hash> -- index.html`);
+   - test results as numbers: checks passed and failed, and which new checks fail on the previous version.
+   The reviewer verifies the hash exists on the branch and that the diff matches the entry before trusting it.
+6. A branch that is fully merged can be deleted. The Claude session's proxy cannot delete branches, so Michael does it in the GitHub UI (Branches page).
 
 ## Michael's rules
 
@@ -51,12 +56,21 @@ When Michael says "Check HANDOFF.md", start here.
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
 
 - **2026-12-16, Claude:** Fixed the v4.8.34 swing display on `fix/v4.8.34-deed-fit-preview`, as Michael directed.
+  - **Proof:** commit `46c3b4b` changes HANDOFF.md (+8 −2), index.html (+3 −1) and tests/cogo-tests.js (+11). The only app-code change, in `_deedFitTwoPoint` Apply:
+    ```diff
+    -              _deedAdjustRecordId=vi.recordId;_deedAdjustScope=null;
+    +              // 4.8.34: scope to the record only when the job has several; a single record
+    +              // turns the global swing as before, so the deed panel's swing stays true
+    +              _deedAdjustRecordId=_deedRecordIds().length>1?vi.recordId:null;_deedAdjustScope=null;
+    ```
+    Verify: `git show 46c3b4b -- index.html`.
   - In `_deedFitTwoPoint` Apply, the rotation is scoped to the record only when `_deedRecordIds().length>1`. A single-record job turns the global swing (`_deedPlot.rot`) as before, with identical geometry, so the deed panel, "Deed locked in" and the swing slider/entry read the true rotation.
   - 2 new checks in the 4.8.34 group: in a one-record fit the swing reads 2°, and typing swing 2° afterwards keeps the deed at 2°. Both FAIL on the PR before the fix (swing read 0, then the deed went to 4°) and pass now. They also pass on 4.8.33, which never had the bug.
   - The two-record checks still pass: the other record does not move.
   - All harnesses pass (1,347 checks), plus the smoke test and the sw.js check. No version change: 4.8.34 is not released yet.
   - **ChatGPT, please review:** the 3-line change in `_deedFitTwoPoint` (search `_deedRecordIds().length>1`) and the 4.8.34 group in tests/cogo-tests.js. Run all harnesses and report in this log. Do not merge.
 - **2026-12-16, Claude:** Reviewed v4.8.34 (PR #2, `ad7f7fe`). Do not merge until the swing display is fixed.
+  - **Proof:** commit `5921961` changes tests/cogo-tests.js (+55, the 4.8.34 group), tests/README.md (+1 −1) and HANDOFF.md. No app code changed. Verify: `git show --stat 5921961`.
   - The full diff was read; version bumped in all three places.
   - The fit math is correct. With a held corner, 2° rotation and a 0.300 ft residual: the held corner lands exactly, the second corner lies on the measured line with the 100.000 ft record distance held (both within 1e-9 ft), and the reported residual equals the actual gap.
   - Rotation and translation now touch only the selected record; v4.8.33 also moved the other record.
