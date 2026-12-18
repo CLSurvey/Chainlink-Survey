@@ -39,7 +39,7 @@ When Michael says "Check HANDOFF.md", start here.
 - **Product audit** on `review/v4.8.33-product-audit` at `2676f90` still needs Claude’s review. Its blanket approval status predates Michael’s four reliability decisions. Carry over the remaining proposals after PR #2 lands and reconcile the overlapping notes. Do not merge the audit branch.
 - **Merged branches** Michael can delete
   `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
-- **Completed on this branch** CSV rotation, stale edit recovery, the independent two-point resection and elevation audit, and arc spacing with unique circle vertices. Four new findings below need decisions.
+- **Completed on this branch** CSV rotation, stale edit recovery, the independent two-point resection and elevation audit, and arc spacing with unique circle vertices. Five findings below need decisions. Prioritize the offset loss in Re-enter Raw Reading.
 
 ## Waiting on Michael
 
@@ -53,6 +53,8 @@ When Michael says "Check HANDOFF.md", start here.
   4. HD 100 ft, zenith 30°, prism constant +0.100 ft, scale 1 and PPM off. Store gives 100.050 ft. Check Shot adds the full constant and reports 100.100 ft. Align the HD check with the sight-line correction. Decide how to obtain the zenith for this check.
 - **International-foot jobs anchored before 4.8.31** get a one-time notice to re-anchor; nothing moves automatically. Michael has not said whether he would prefer an automatic re-anchor.
 
+  5. **High priority** Re-enter Raw Reading silently moves an offset shot even if every prompt is accepted unchanged. The raw record still shows offsets. Reapply lateral and vertical offsets in this calculation and test correction of downstream shots. No permission to change this yet.
+
 ## Known gaps (not bugs, not scheduled)
 
 - Alaska zone 1 (5001, oblique Mercator) is not in `_SPC_ZONES`.
@@ -62,6 +64,9 @@ When Michael says "Check HANDOFF.md", start here.
 ## Log (newest first)
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
+
+- **2026-12-17, ChatGPT, follow-up bug search** on `fix/v4.8.35-field-reliability`. Verified the previous notes commit `64d06a6403224713ff2c9ce5d9e6f6b62b184cc9` (`HANDOFF.md` +407/−7) and app commit `ba91549714ff09ca2451fa5e0fd89761699b9dc7` against the local diffs. GitHub Actions push run 50204206845 succeeded. Local results below remain 1,368 passed, 0 failed, all 21 new checks failing on `f91b7d4`. This entry changes only `HANDOFF.md` +6/−1. Verify its hash with `git log -1 -- HANDOFF.md`.
+  - Separate local reproduction in the compatibility sandbox. In a fresh job at E/N 10000, Z 100, store point 2 at azimuth 0°, SD 100 ft, zenith 90°, HI and TH 5 ft, lateral +3 ft and vertical +2 ft. Open Point Details → Re-enter Raw Reading and accept every default. Read the persisted point before and after. Both versions tested (`f91b7d4`, `ba91549`) fail 1/1 preservation check each. E/N/Z changes from 10003/10100/102 to 10000/10100/100 while LatOffset and VertOffset still read 3 and 2. No app or harness changes in this follow-up. Await Michael’s decision.
 
 - **2026-12-17, ChatGPT, v4.8.35** on `fix/v4.8.35-field-reliability`. Base `f91b7d4e7f2e49831fb9fdf62697f9cd8a5aed1f`, app commit `ba91549714ff09ca2451fa5e0fd89761699b9dc7`. Verify with `git show --stat ba91549` and `git show -U0 ba91549 -- index.html`. Changes are `index.html` +193/−100, `tests/cogo-tests.js` +110/−1, `tests/README.md` +1/−1. This follow-up changes only `HANDOFF.md` +407/−7. Its own hash is available with `git log -1 -- HANDOFF.md`.
   - The main folder CSV keeps its existing filename. Archive the previous CSV in one of three recovery slots before replacement, reusing the oldest by modification time. Manual folder export uses the same queue and naming. Identical saves skip rotation. Folder permissions and write failures still matter.
