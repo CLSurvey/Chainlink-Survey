@@ -31,29 +31,429 @@ When Michael says "Check HANDOFF.md", start here.
 - New regression tests must FAIL on the previous version and PASS on yours. Prove it by running the test file against the old `index.html` (`node tests/cogo-tests.js path/to/old/index.html`).
 - Surveying conventions: azimuths rather than quadrant bearings, source-tagged dimensions (p/i/s/est), labels organized by type in non-overlapping bands.
 
-## Current state (2026-12-16)
+## Current state (2026-12-17)
 
-- **Live:** v4.8.33 (app commit `e6253e2`), merged to main with Michael's approval. **Next version:** 4.8.34.
-- **Open branches:** none with pending work. These are fully merged into main and can be deleted:
+- **Live** v4.8.33 on main at `ec7735c` (app commit `e6253e2`). Michael approves every merge.
+- **PR #2** v4.8.34 at `f91b7d4` on `fix/v4.8.34-deed-fit-preview` awaits Michael’s decision. Claude reviewed the deed fit, added tests and fixed the swing. The earlier ChatGPT review used CI.
+- **Review requested from Claude** on `fix/v4.8.35-field-reliability`, based on PR #2 at `f91b7d4`. App and tests at `ba91549`. Compare against that base. Keep PR #2 and this work separate. Do not advance main before Michael approves each release.
+- **Product audit** on `review/v4.8.33-product-audit` at `2676f90` still needs Claude’s review. Its blanket approval status predates Michael’s four reliability decisions. Carry over the remaining proposals after PR #2 lands and reconcile the overlapping notes. Do not merge the audit branch.
+- **Merged branches** Michael can delete
   `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
-- **In progress:** `fix/v4.8.34-deed-fit-preview` (PR #2), v4.8.34 deed fit preview and guards. Claude reviewed it, added 12 regression tests and fixed the swing display. ChatGPT verified the commit diffs and successful CI logs; awaiting Michael's merge decision. Independent local old/new rerun not performed. Remaining approved reliability items, not started: backup rotation, concurrent edit protection, resection/elevation audit, arc generation.
+- **Completed on this branch** CSV rotation, stale edit recovery, the independent two-point resection and elevation audit, and arc spacing with unique circle vertices. Four new findings below need decisions.
 
 ## Waiting on Michael
 
 - **v4.8.34 (PR #2):** the swing display is fixed by Claude with Michael's approval. ChatGPT reviewed the swing fix and verified CI; awaiting Michael's merge approval, with independent local rerun limitation noted below.
 - **Optional follow-ups to v4.8.33 (not approved):** (a) treat horizontal distances that display as 0.000 (under 0.0005) like zero in Inverse, which now shows "—" only for an exact zero; at 0.0004 ft it still shows an azimuth and a grade of 875,000%. (b) Whether to raise the weak-angle warning from 5° to 10–15°.
-- **Android spot-check of v4.8.32/4.8.33:** run one distance-distance intersection, one offset point, and one four-point intersection with shallow lines on the phone.
+- **Android spot-check** for v4.8.32–4.8.34 includes distance-distance intersection, an offset point, shallow four-point intersection and deed fit with swing. For v4.8.35 also check folder rotation and restore, switching jobs during auto-save, and conflicting edits in two windows.
+- **New findings for approval**, reproduced in both v4.8.34 and v4.8.35. No fixes made to these calculations.
+  1. True azimuth + distance resection accepts the same control twice. From E/N 10000, enter point 1 twice with azimuth 0° and HD 100 ft. It offers to save E 10000, N 9900 as “Good” with zero residual. Reject repeated and coincident controls.
+  2. HD 100 ft, zenith 0°, equal HI and TH, station Z 100 ft. The shot validator accepts it and stores HD 0 ft and Z 200 ft. Reject inconsistent vertical HD input in single and two-face shots. Preserve valid vertical SD shots.
+  3. HD 100 ft, zenith 60°, equal HI and TH, no corrections. Both preview expressions use the entered distance as slope. The initial preview expression gives +50.000 ft and the stored change is +57.735 ft. Use the same reduction and offsets for preview and storage.
+  4. HD 100 ft, zenith 30°, prism constant +0.100 ft, scale 1 and PPM off. Store gives 100.050 ft. Check Shot adds the full constant and reports 100.100 ft. Align the HD check with the sight-line correction. Decide how to obtain the zenith for this check.
 - **International-foot jobs anchored before 4.8.31** get a one-time notice to re-anchor; nothing moves automatically. Michael has not said whether he would prefer an automatic re-anchor.
 
 ## Known gaps (not bugs, not scheduled)
 
 - Alaska zone 1 (5001, oblique Mercator) is not in `_SPC_ZONES`.
-- The 2-point azimuth + distance resection has not been fuzz-tested. Trig heights (HI/HT, zenith reduction) were last re-derived in v4.8.24.
-- Arc point generation uses `Math.round(arcLen/interval)`, so spacing can reach 1.5× the requested interval. Equal start and end bearings generate a full circle whose last point duplicates the first.
+- Critical reductions and known edge cases are documented in the 2026-12-17 review below.
+- Older generated arcs keep their original point numbers and coordinates. New generation behavior starts in v4.8.35.
 
 ## Log (newest first)
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
+
+- **2026-12-17, ChatGPT, v4.8.35** on `fix/v4.8.35-field-reliability`. Base `f91b7d4e7f2e49831fb9fdf62697f9cd8a5aed1f`, app commit `ba91549714ff09ca2451fa5e0fd89761699b9dc7`. Verify with `git show --stat ba91549` and `git show -U0 ba91549 -- index.html`. Changes are `index.html` +193/−100, `tests/cogo-tests.js` +110/−1, `tests/README.md` +1/−1. This follow-up changes only `HANDOFF.md` +407/−7. Its own hash is available with `git log -1 -- HANDOFF.md`.
+  - The main folder CSV keeps its existing filename. Archive the previous CSV in one of three recovery slots before replacement, reusing the oldest by modification time. Manual folder export uses the same queue and naming. Identical saves skip rotation. Folder permissions and write failures still matter.
+  - Stale jobs save a separate recovery job before reload. A full store leaves edits in RAM and blocks switching. New shots can merge when the controls and units agree. Point renumbering follows station, backsight and line references. The separate job retains other edits. This detects conflicts and does not make multiple localStorage writes atomic. Prefer one writer per job.
+  - Generated points have equal arc spacing bounded by the requested interval. Minimum two spans for an open curve and three for a full circle. Above 10,000 points the app asks for a larger interval to avoid phone lockups. Rings close with a tagged edge. Area fits the circle through separate vertices relative to a local origin.
+  - Local Node v24.24.0 run using GitHub files verified by blob hash. `node --check sw.js` passed. All 12 `tests/*-tests.js` passed with 1,368 checks and 0 failures. Angle right 91, basemap 39, ChainLink 386, COGO 202, compatibility 224, deed diagnostics 187, field 32, job move 38, keypad 39, KML 66, lat/lon 38 and UI 26. `node tests/app-smoke.js` passed. `git diff --check` passed.
+  - `node tests/cogo-tests.js ../old.html` using the exact `f91b7d4` app gave 181 passes and 21 failures. All 21 new checks pass on `ba91549`. The old switch test now provides the file handle’s getFile method. Folder tests use simulated handles and conflict tests include separate app VMs sharing storage. Chromium executable unavailable here. No Android or real filesystem picker test.
+  - Independent local audit on both versions used seeded observations (4835), forward controls from known stations at local and grid scales and elevation angles from horizontal as reference. 3,000/3,000 valid resection trials per version passed within 1e-7 ft, largest station error 4.07e-12 ft. 4,000/4,000 valid shot reductions per version passed within 1e-7 ft across SD/HD, both faces, HI/TH, vertical offsets, prism, PPM and grid scales. Largest Z error 4.33e-12 ft or less. The four separate edge cases under Waiting on Michael still need attention. The preview check evaluated source expressions, without a rendered phone form.
+  - Claude should verify the commit diff, rerun the suite and old/new tests, and review cross-window timing, recovery quota failures and area behavior. No release authorized.
+
+<details>
+<summary>All 21 checks that fail on v4.8.34 and pass on v4.8.35</summary>
+
+- reopen both versions after saveData()
+- reopen both versions after _jobReloadFromStorage("other")
+- reopen both versions after _jobCommitActive()
+- failed recovery keeps edits in RAM and blocks switching on cl_job_
+- failed recovery keeps edits in RAM and blocks switching on cl_jobs
+- a moved control keeps local shots separate
+- renumbered shot stays linked to its occupation and backsight
+- a deleted job stays deleted while local edits survive separately
+- cw quarter arc stays under 7 and preserves the high next number
+- cw closes with eight unique vertices and a tagged last edge
+- cw full ring integrates as a circle on grid coordinates
+- ccw quarter arc stays under 7 and preserves the high next number
+- ccw closes with eight unique vertices and a tagged last edge
+- ccw full ring integrates as a circle on grid coordinates
+- 0 and 360 close with at least three vertices
+- too many points rejected before storage
+- three earlier versions rotate, unchanged save leaves them intact
+- failed archive preserves primary and next save succeeds
+- older CSV reopens as a separate job through the real importer
+- two open apps preserve competing edits to the same existing point
+- job data changed before the revision stamp is protected
+
+</details>
+
+<details>
+<summary>Exact before and after lines for index.html at ba91549</summary>
+
+```diff
+diff --git a/index.html b/index.html
+index 216dc66..c0c426f 100644
+--- a/index.html
++++ b/index.html
+@@ -9 +9 @@
+-<meta name="application-name" content="ChainLink-v4.8.34">
++<meta name="application-name" content="ChainLink-v4.8.35">
+@@ -15 +15 @@
+-<title>ChainLink Survey v4.8.34</title>
++<title>ChainLink Survey v4.8.35</title>
+@@ -1459 +1459 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
+-const APP_VERSION = "4.8.34";
++const APP_VERSION = "4.8.35";
+@@ -1785 +1785 @@ function _undoPersistNow(){
+-  if(_deedAdjust||_jobAdjust) return Promise.resolve();   // adjust mode has its own Cancel; saved again when it ends
++  if(_jobStale()||_deedAdjust||_jobAdjust) return Promise.resolve();   // adjust mode has its own Cancel; saved again when it ends
+@@ -1962,0 +1963,2 @@ let _jobRevSeen=null, _jobRevN=0;
++let _jobBaseline=null, _jobDiskSeen=null;
++function _jobImage(blob){ return JSON.stringify({...blob,updatedAt:0}); }
+@@ -1968 +1970,13 @@ function _jobStale(){
+-  return cur!=null && cur!==_jobRevSeen;
++  return cur!==_jobRevSeen||(_jobDiskSeen!==null&&_lsGet(_jobBlobKey(_activeJobId))!==_jobDiskSeen);
++}
++// Save a complete copy before loading somebody else's revision. This must
++// never change the active job, its revision or its undo history.
++function _jobKeepConflict(local){
++  const id=_jobNewId(), key=_jobBlobKey(id);
++  const backup={...local,id,name:local.name+" (recovery "+id.slice(-6)+")"};
++  if(!_lsSet(key,JSON.stringify(backup))) return null;
++  if(!_jobIndexSet([_jobSummaryFrom(backup),..._jobIndex()])){
++    _lsRemove(key);
++    return null;
++  }
++  return backup;
+@@ -1971,5 +1985,26 @@ function _jobReloadFromStorage(why){
+-  let blob=null;
+-  try{ blob=JSON.parse(localStorage.getItem(_jobBlobKey(_activeJobId))||"null"); }catch(e){}
+-  if(!blob) return false;
+-  // 4.8.30: points this copy added since it last loaded or saved are kept — a new shot was the
+-  // change most often lost. Their lines come too; a number the other copy used is renumbered.
++  if(!_jobStale()) return true;
++  // A form can still reference the old station. Resolve it on save.
++  if(why==="other"&&_modalStack.length) return false;
++  const blob=_jobReadBlob(_activeJobId), local=_jobCapture();
++  let recovery=null;
++  if(_jobImage(local)!==_jobBaseline){
++    recovery=_jobKeepConflict(local);
++    if(!recovery){
++      alert("Another copy changed this job. There is no room for a recovery job. Your edits are still on screen. Export CSV now before switching or closing.");
++      return false;
++    }
++  }
++  clearTimeout(_autoSaveTimer); _autoSaveTimer=null;
++  if(!blob){
++    if(!recovery){
++      _notify("This job was removed in another window. Open a saved job or export this copy.");
++      return true;
++    }
++    _jobApply(recovery);
++    _lsSet("cl_activeJob",recovery.id);
++    updateStatus(); plotPoints();
++    _notify("The original job was removed. Your edits are in "+recovery.name+".");
++    return true;
++  }
++  // Keep the earlier automatic merge for new shots only when the
++  // underlying controls and units still agree. Other changes stay separate.
+@@ -1977,4 +2012,15 @@ function _jobReloadFromStorage(why){
+-  if(why==="save"&&_jobPtsSeen){
+-    mine=points.filter(p=>!_jobPtsSeen.has(p.Point)).map(p=>JSON.parse(JSON.stringify(p)));
+-    const nums=new Set(mine.map(p=>p.Point));
+-    myConns=plotConnections.filter(c=>c&&!c.type&&(nums.has(c.from)||nums.has(c.to))).map(c=>JSON.parse(JSON.stringify(c)));
++  if(recovery&&_jobPtsSeen&&local.units===blob.units&&local.footKind===blob.footKind&&
++      local.surveyMode===blob.surveyMode&&JSON.stringify(local.geoAnchor)===JSON.stringify(blob.geoAnchor)&&
++      local.combinedScaleFactor===blob.combinedScaleFactor){
++    const remote=new Map(blob.points.map(p=>[p.Point,p]));
++    const same=p=>{
++      const q=remote.get(p.Point);
++      return q&&p.Easting===q.Easting&&p.Northing===q.Northing&&p.Elevation===q.Elevation;
++    };
++    const existing=local.points.filter(p=>_jobPtsSeen.has(p.Point));
++    if(existing.length===_jobPtsSeen.size&&existing.every(same)){
++      const additions=local.points.filter(p=>!_jobPtsSeen.has(p.Point));
++      if(additions.every(p=>p.Type==="Shot")) mine=additions;
++      const nums=new Set(mine.map(p=>p.Point));
++      myConns=local.plotConnections.filter(c=>c&&!c.type&&(nums.has(c.from)||nums.has(c.to)));
++    }
+@@ -1986 +2032 @@ function _jobReloadFromStorage(why){
+-    let next=points.reduce((m,p)=>p.Point>m?p.Point:m,0)+1;
++    let next=mine.concat(points).reduce((m,p)=>p.Point>m?p.Point:m,0)+1;
+@@ -1991,0 +2038 @@ function _jobReloadFromStorage(why){
++    mine.forEach(p=>{ for(const k of ["From","BSPt","bsPt"]) if(map[p[k]]!=null) p[k]=map[p[k]]; });
+@@ -1995 +2042,5 @@ function _jobReloadFromStorage(why){
+-    saveData();   // this copy is current now, so the merged job saves
++    if(saveData()===false){
++      _notify("Check the recovery job "+recovery.name+" before continuing. The combined job could not be saved.");
++      return false;
++    }
++    if(why==="switch") _autoSaveFlush();
+@@ -1998,3 +2049,3 @@ function _jobReloadFromStorage(why){
+-  try{ _notify(why==="save"
+-    ? "This job was changed in another open copy of ChainLink, so that version is loaded here."+(kept.length?" Your new point"+(kept.length>1?"s were":" was")+" kept: "+kept.join(", ")+".":"")+" Any other change made in this window since then was NOT saved — redo it, and close the other copy."
+-    : "This job was just changed in another open copy of ChainLink — the latest version is loaded here."); }catch(e){}
++  const merged=kept.length?" Your new points are here too: "+kept.join(", ")+".":"";
++  _notify("Loaded the other window's changes."+merged+(recovery?
++    " Your complete local version is in Job Manager as "+recovery.name+". Compare the jobs before continuing.":""));
+@@ -2004 +2055 @@ window.addEventListener("storage",e=>{
+-  try{ if(_activeJobId&&_jobRamLive&&e.key===_jobRevKey(_activeJobId)&&e.newValue&&e.newValue!==_jobRevSeen) _jobReloadFromStorage("other"); }catch(x){}
++  try{ if(e.key===_jobRevKey(_activeJobId)&&_jobStale()) _jobReloadFromStorage("other"); }catch(x){}
+@@ -2047,0 +2099 @@ function _jobWriteBlob(blob){
++  let data;
+@@ -2049 +2101,2 @@ function _jobWriteBlob(blob){
+-    localStorage.setItem(_jobBlobKey(blob.id), JSON.stringify(blob));
++    data=JSON.stringify(blob);
++    localStorage.setItem(_jobBlobKey(blob.id),data);
+@@ -2060,0 +2114 @@ function _jobWriteBlob(blob){
++  _jobDiskSeen=data;
+@@ -2062,0 +2117 @@ function _jobWriteBlob(blob){
++  _jobBaseline=_jobImage(blob);
+@@ -2104,0 +2160 @@ function _jobApply(blob){
++  _jobDiskSeen=JSON.stringify(blob);
+@@ -2159,0 +2216 @@ function _jobApply(blob){
++  _jobBaseline=_jobImage(_jobCapture());
+@@ -2197,2 +2254 @@ function _jobCommitActive(){
+-  if(_jobStale()) return true;   // 4.8.25: another copy saved a newer version — don't write over it
+-  _autoSaveFlush();              // 4.8.25: the folder copy gets this job's last change before a switch
++  if(_jobStale()) return _jobReloadFromStorage("switch");
+@@ -2200,2 +2256,6 @@ function _jobCommitActive(){
+-  blob.id=_activeJobId;
+-  return _jobWriteBlob(blob);
++  if(_jobImage(blob)!==_jobBaseline){
++    if(!_jobWriteBlob(blob)) return false;
++    _autoSaveToFile();
++  }
++  _autoSaveFlush();
++  return true;
+@@ -2263 +2323 @@ function _jobOpen(id){
+-  if(_jobRamLive && _activeJobId && _activeJobId!==id){ _jobCommitActive(); _undoPersistNow(); }
++  if(_jobRamLive && _activeJobId && _activeJobId!==id){ if(!_jobCommitActive()) return; _undoPersistNow(); }
+@@ -2412 +2472 @@ function _showJobScreen(){
+-  if(_jobRamLive && _activeJobId) _jobCommitActive();
++  if(_jobRamLive && _activeJobId && !_jobCommitActive()){ _hideJobScreen(); return; }
+@@ -2430 +2490 @@ function jobNew(){
+-      _stageNewJob(); // commits the previous job first; Cancel restores it
++      if(_stageNewJob()===false) return; // keep unsaved edits on screen
+@@ -2562 +2622 @@ function saveData() {
+-  if(_jobStale()){ _jobReloadFromStorage("save"); return; }
++  if(_jobStale()){ _jobReloadFromStorage("save"); return false; }
+@@ -2568 +2628 @@ function saveData() {
+-    return;
++    return false;
+@@ -2609,19 +2669,26 @@ function _autoSaveFlush(){
+-async function _autoSaveWrite(){
+-    _autoSaveTimer=null;
+-    if(!_dirHandle) return;
+-    try{
+-      // built before the first await, so it is THIS job's data even if a switch follows
+-      const csv = _buildCSV();
+-      const fname = _csvCopyName();
+-      const fh = await _dirHandle.getFileHandle(fname,{create:true});
+-      const w  = await fh.createWritable();
+-      await w.write(csv); await w.close();
+-      // Flash a subtle indicator
+-      const ind = document.getElementById("autoSaveInd");
+-      if(ind){ ind.textContent="✓ saved"; ind.style.opacity="1";
+-               setTimeout(()=>ind.style.opacity="0",1500); }
+-    } catch(e){
+-      // 4.8.4: say so — a failed write used to be silent
+-      const nm=(_dirHandle&&_dirHandle.name)||"the save folder";
+-      if(e&&e.name==="NotAllowedError"){ _dirSaved=_dirHandle||_dirSaved; _dirHandle=null; }
+-      _folderBanner("Couldn't write the CSV copy to \u201c"+nm+"\u201d — tap Resume");
++// Keep the last three different CSVs. Archive the old file before replacing
++// it, including on the first save after upgrading. No cursor in phone storage.
++let _csvQueue=Promise.resolve();
++async function _csvWriteFile(handle,data){
++  const w=await handle.createWritable();
++  try{ await w.write(data); await w.close(); }
++  catch(e){ try{ await w.abort(); }catch(_){} throw e; }
++}
++function _csvWriteCopy(dir,name,csv,id,rev){
++  const write=async()=>{
++    const stale=()=>id&&(_lsGet(_jobRevKey(id))!==rev||(id===_activeJobId&&_jobStale()));
++    if(stale()) throw new Error("Job changed before folder save");
++    const file=await dir.getFileHandle(name,{create:true});
++    const old=await file.getFile();
++    if(old.size){
++      const previous=await old.text();
++      if(previous===csv) return;
++      const stem=name.slice(0,-4)+".recovery-"+(id||"local")+"-";
++      let slot,oldest=Infinity;
++      for(let i=1;i<=3;i++){
++        const h=await dir.getFileHandle(stem+i+".csv",{create:true});
++        const f=await h.getFile();
++        if(!f.size){slot=h;break;}
++        if(f.lastModified<oldest){oldest=f.lastModified;slot=h;}
++      }
++      await _csvWriteFile(slot,previous);
+@@ -2628,0 +2696,24 @@ async function _autoSaveWrite(){
++    if(stale()) throw new Error("Job changed during folder save");
++    await _csvWriteFile(file,csv);
++  };
++  // One queue per window, plus a shared lock across tabs where supported.
++  const run=()=>navigator.locks?.request?navigator.locks.request("chainlink-csv",write):write();
++  const task=_csvQueue.then(run);
++  _csvQueue=task.catch(()=>{});
++  return task;
++}
++async function _autoSaveWrite(){
++  _autoSaveTimer=null;
++  const dir=_dirHandle, id=_activeJobId, rev=_jobRevSeen;
++  if(!dir||_jobStale()||!_jobRamLive||_jobPendingNew) return;
++  try{
++    // Capture the folder, name, data and revision together before any await.
++    await _csvWriteCopy(dir,_csvCopyName(),_buildCSV(),id,rev);
++    const ind=document.getElementById("autoSaveInd");
++    if(ind){ ind.textContent="✓ saved"; ind.style.opacity="1";
++             setTimeout(()=>ind.style.opacity="0",1500); }
++  }catch(e){
++    if(_dirHandle!==dir||(id===_activeJobId&&rev!==_jobRevSeen)) return;
++    if(e&&e.name==="NotAllowedError"){ _dirSaved=dir; _dirHandle=null; }
++    _folderBanner("Couldn't write the CSV copy to “"+dir.name+"” — tap Resume");
++  }
+@@ -2630 +2720,0 @@ async function _autoSaveWrite(){
+-
+@@ -4496,0 +4587,2 @@ async function saveToFile(){
++  const id=_activeJobId, rev=_jobRevSeen, fname=_csvCopyName();
++  const count=points.length, lines=plotConnections.length, unit=units;
+@@ -4502,4 +4594 @@ async function saveToFile(){
+-        const fname=jobName.replace(/[^a-zA-Z0-9_-]/g,"_")+".csv";
+-        const fh=await dir.getFileHandle(fname,{create:true});
+-        const w=await fh.createWritable();
+-        await w.write(csv); await w.close();
++        await _csvWriteCopy(dir,fname,csv,id,rev);
+@@ -4508,3 +4597,3 @@ async function saveToFile(){
+-          {lbl:"Points:",  val:String(points.length)},
+-          {lbl:"Lines:",   val:String(plotConnections.length)},
+-          {lbl:"Units:",   val:units},
++          {lbl:"Points:",  val:String(count)},
++          {lbl:"Lines:",   val:String(lines)},
++          {lbl:"Units:",   val:unit},
+@@ -4522 +4610,0 @@ async function saveToFile(){
+-    const fname=jobName.replace(/[^a-zA-Z0-9_-]/g,"_")+".csv";
+@@ -4738 +4826,2 @@ function _doParseCSV(text,fname,colMap,embeddedMeta){
+-      _jobCommitActive(); _undoPersistNow();
++      if(!_jobCommitActive()){ _jobFileAsNew=false; return; }
++      _undoPersistNow();
+@@ -6333 +6422 @@ function _processShot(fields, is3D, ih, occ){
+-  saveData();
++  if(saveData()===false) return; // no success/occupy action for a superseded shot
+@@ -6514 +6603,2 @@ function _showTwoFaceResult(avgAz,avgSD,avgVA,hd,collimErr,indexErr,E,N,Z,occ,is
+-      saveData(); updateStatus(); plotPoints();
++      if(saveData()===false) return;
++      updateStatus(); plotPoints();
+@@ -9007,3 +9097,8 @@ function _computePolyArea(poly,explicitCurves){
+-      const a=runPts[0], b=runPts[Math.floor(runPts.length/2)], c=runPts[runPts.length-1];
+-      const ax=a.Easting,ay=a.Northing,bx=b.Easting,by=b.Northing,cx=c.Easting,cy=c.Northing;
+-      const D=2*(ax*(by-cy)+bx*(cy-ay)+cx*(ay-by));
++      // The last vertex of a closed ring repeats the first. Select distinct
++      // thirds and solve relative to a to avoid cancellation at grid scale.
++      const ring=runIdx.length===n&&n>=3;
++      const a=runPts[0], b=runPts[ring?Math.floor(n/3):Math.floor(runPts.length/2)];
++      const c=runPts[ring?Math.floor(2*n/3):runPts.length-1];
++      const bx=b.Easting-a.Easting,by=b.Northing-a.Northing;
++      const cx=c.Easting-a.Easting,cy=c.Northing-a.Northing;
++      const D=2*(bx*cy-by*cx);
+@@ -9011,3 +9106,3 @@ function _computePolyArea(poly,explicitCurves){
+-        const ux=((ax*ax+ay*ay)*(by-cy)+(bx*bx+by*by)*(cy-ay)+(cx*cx+cy*cy)*(ay-by))/D;
+-        const uy=((ax*ax+ay*ay)*(cx-bx)+(bx*bx+by*by)*(ax-cx)+(cx*cx+cy*cy)*(bx-ax))/D;
+-        const R=Math.hypot(ax-ux,ay-uy);
++        const ux=a.Easting+((bx*bx+by*by)*cy-(cx*cx+cy*cy)*by)/D;
++        const uy=a.Northing+((cx*cx+cy*cy)*bx-(bx*bx+by*by)*cx)/D;
++        const R=Math.hypot(a.Easting-ux,a.Northing-uy);
+@@ -10634,21 +10729,13 @@ function _generateArcPoints(center,R,startBrg,endBrg,dir,interval){
+-  // Convert bearings to standard math angles (CCW from east)
+-  // Bearing is CW from north: mathAngle = 90 - bearing
+-  const brgToRad = b => (90-b)*Math.PI/180;
+-  let startRad = brgToRad(startBrg);
+-  let endRad   = brgToRad(endBrg);
+-
+-  // Arc sweep
+-  let sweep;
+-  if(dir==="cw"){
+-    // CW in bearing = decreasing math angle
+-    sweep = startRad - endRad;
+-    if(sweep<=0) sweep += 2*Math.PI;
+-    sweep = -sweep; // negative = CW in math space
+-  } else {
+-    sweep = endRad - startRad;
+-    if(sweep<=0) sweep += 2*Math.PI;
+-  }
+-
+-  const arcLen = Math.abs(sweep)*R;
+-  const nIntervals = Math.max(1,Math.round(arcLen/interval));
+-  const dRad = sweep/nIntervals;
++  const startRad=(90-startBrg)*Math.PI/180;
++  const diff=(dir==="cw"?endBrg-startBrg:startBrg-endBrg)%360;
++  const turn=diff<0?diff+360:diff;
++  const full=turn===0;
++  const sweep=(dir==="cw"?-1:1)*(turn||360)*Math.PI/180;
++  const arcLen=Math.abs(sweep)*R;
++  if(!Number.isFinite(arcLen)||arcLen<=0||!Number.isFinite(interval)||interval<=0)
++    return alert("Check radius, bearings and interval.");
++  // Two spans define an open curve for Area. A ring needs three distinct points.
++  const nIntervals=Math.max(full?3:2,Math.ceil(arcLen/interval));
++  const count=full?nIntervals:nIntervals+1;
++  if(count>10000) return alert("More than 10,000 points. Increase the interval.");
++  const dRad=sweep/nIntervals;
+@@ -10660 +10747 @@ function _generateArcPoints(center,R,startBrg,endBrg,dir,interval){
+-  calculatorInput(`Generate ${nIntervals+1} points (incl. endpoints). Start at Point #:`,
++  calculatorInput(`Generate ${count} points (${full?"closed circle":"incl. endpoints"}, spacing ${(arcLen/nIntervals).toFixed(3)} ${units}). Start at Point #:`,
+@@ -10663 +10750,3 @@ function _generateArcPoints(center,R,startBrg,endBrg,dir,interval){
+-    let nextPt=parseInt(startPtStr); if(isNaN(nextPt))return;
++    let nextPt=Number(startPtStr);
++    if(!Number.isSafeInteger(nextPt)||nextPt<1||!Number.isSafeInteger(nextPt+points.length+count))
++      return alert("Choose a valid starting point number.");
+@@ -10666,2 +10755,2 @@ function _generateArcPoints(center,R,startBrg,endBrg,dir,interval){
+-      const newPts=[];
+-      for(let i=0;i<=nIntervals;i++){
++      const newPts=[],used=new Set(points.map(p=>p.Point));
++      for(let i=0;i<count;i++){
+@@ -10672 +10761 @@ function _generateArcPoints(center,R,startBrg,endBrg,dir,interval){
+-        while(_ptExists(nextPt))nextPt++;
++        while(used.has(nextPt))nextPt++;
+@@ -10682,3 +10771,3 @@ function _generateArcPoints(center,R,startBrg,endBrg,dir,interval){
+-      pointCounter=nextPt;
+-      // Connect them with dashed arc line
+-      for(let i=0;i<newPts.length-1;i++){
++      pointCounter=Math.max(pointCounter,nextPt);
++      // Close a full ring by reference, without storing another start point.
++      for(let i=0;i<nIntervals;i++){
+@@ -10686 +10775 @@ function _generateArcPoints(center,R,startBrg,endBrg,dir,interval){
+-        plotConnections.push({from:newPts[i].Point,to:newPts[i+1].Point,style:"dashed",gen:"arcpts"});
++        plotConnections.push({from:newPts[i].Point,to:newPts[(i+1)%count].Point,style:"dashed",gen:"arcpts"});
+@@ -10688 +10777 @@ function _generateArcPoints(center,R,startBrg,endBrg,dir,interval){
+-      saveData();
++      if(saveData()===false) return;
+@@ -10689,0 +10779 @@ function _generateArcPoints(center,R,startBrg,endBrg,dir,interval){
++        {lbl:"Arc spacing:",val:(arcLen/nIntervals).toFixed(3)+" "+units},
+@@ -17378 +17468,2 @@ function _stageNewJob(){
+-  _jobCommitActive(); _undoPersistNow();
++  if(!_jobCommitActive()) return false;
++  _undoPersistNow();
+@@ -19601,0 +19693 @@ const HELP_TOPICS = [
++<p>If another window saves first, look for a <strong>recovery</strong> job in Job Manager. It holds your local edits separately. Check both jobs and the point numbers before continuing. Use one window per job.</p>
+@@ -19631,0 +19724 @@ const HELP_TOPICS = [
++<p>With folder access, the regular CSV holds the latest copy. Up to three earlier versions have <strong>.recovery-</strong> in their names. Sort by date modified to find the newest. To restore one separately, use <strong>Job Manager → Load Job from File</strong> and select that CSV. Check the restored points before continuing.</p>
+@@ -19938 +20031 @@ const HELP_TOPICS = [
+-<li><strong>Center + Radius — Generate Points</strong> — evenly spaced points along the arc at a specified interval</li>
++<li><strong>Center + Radius — Generate Points</strong> — equal spacing at or below the requested interval. A full circle closes back to its first point. Open arcs have at least two spans and circles have at least three. The limit is 10,000 points per operation.</li>
+```
+
+</details>
 
 - **2026-12-16, ChatGPT:** Reviewed v4.8.34 PR #2 at head `c8c18f6bd16d0f1a5ff5b0fe79bd3e195bc59922`. Verified branch head and commit ancestry/diffs through GitHub API (equivalent commit evidence to git show). `5921961c285de00d52008d08096de627d1b384a9`: tests/cogo-tests.js +55/-0, tests/README.md +1/-1, HANDOFF.md +10/-1. `46c3b4beb88cbc909c73f57432ecb283a39d7ffd`: index.html +3/-1, tests/cogo-tests.js +11/-0, HANDOFF.md +8/-2. `c8c18f6`: HANDOFF.md +15/-1.
   - Exact app diff in _deedFitTwoPoint Apply:
