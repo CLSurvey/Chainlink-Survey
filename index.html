@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.34">
+<meta name="application-name" content="ChainLink-v4.8.35">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.34</title>
+<title>ChainLink Survey v4.8.35</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.34";
+const APP_VERSION = "4.8.35";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -1782,7 +1782,7 @@ function _undoPersistNow(){
   clearTimeout(_undoPersistTimer); _undoPersistTimer=null;
   const id=_activeJobId;
   if(!id||!_jobRamLive||_jobPendingNew||_undoRestoring) return Promise.resolve();   // a job being created has no id of its own yet
-  if(_deedAdjust||_jobAdjust) return Promise.resolve();   // adjust mode has its own Cancel; saved again when it ends
+  if(_jobStale()||_deedAdjust||_jobAdjust) return Promise.resolve();   // adjust mode has its own Cancel; saved again when it ends
   const k=_undoKeep(), snaps=_snapshots.slice(-k), redo=_redoStack.slice(-k);
   const rec={v:1,sig:_undoSig(),at:Date.now(),snaps,redo};
   return _undoStore(st=>{ if(snaps.length||redo.length) st.put(rec,_undoKey(id)); else st.delete(_undoKey(id)); }).catch(()=>{});
@@ -1960,48 +1960,99 @@ function _jobBlobKey(id){ return "cl_job_"+id; }
    last check before it saves. */
 const _instanceId=Math.random().toString(36).slice(2,10);
 let _jobRevSeen=null, _jobRevN=0;
+let _jobBaseline=null, _jobDiskSeen=null;
+function _jobImage(blob){ return JSON.stringify({...blob,updatedAt:0}); }
 let _jobPtsSeen=null;   // 4.8.30: point numbers in the version this copy last loaded or saved
 function _jobRevKey(id){ return "cl_jobrev_"+id; }
 function _jobStale(){
   if(!_activeJobId||_jobPendingNew||!_jobRamLive) return false;
   const cur=_lsGet(_jobRevKey(_activeJobId));
-  return cur!=null && cur!==_jobRevSeen;
+  return cur!==_jobRevSeen||(_jobDiskSeen!==null&&_lsGet(_jobBlobKey(_activeJobId))!==_jobDiskSeen);
+}
+// Save a complete copy before loading somebody else's revision. This must
+// never change the active job, its revision or its undo history.
+function _jobKeepConflict(local){
+  const id=_jobNewId(), key=_jobBlobKey(id);
+  const backup={...local,id,name:local.name+" (recovery "+id.slice(-6)+")"};
+  if(!_lsSet(key,JSON.stringify(backup))) return null;
+  if(!_jobIndexSet([_jobSummaryFrom(backup),..._jobIndex()])){
+    _lsRemove(key);
+    return null;
+  }
+  return backup;
 }
 function _jobReloadFromStorage(why){
-  let blob=null;
-  try{ blob=JSON.parse(localStorage.getItem(_jobBlobKey(_activeJobId))||"null"); }catch(e){}
-  if(!blob) return false;
-  // 4.8.30: points this copy added since it last loaded or saved are kept — a new shot was the
-  // change most often lost. Their lines come too; a number the other copy used is renumbered.
+  if(!_jobStale()) return true;
+  // A form can still reference the old station. Resolve it on save.
+  if(why==="other"&&_modalStack.length) return false;
+  const blob=_jobReadBlob(_activeJobId), local=_jobCapture();
+  let recovery=null;
+  if(_jobImage(local)!==_jobBaseline){
+    recovery=_jobKeepConflict(local);
+    if(!recovery){
+      alert("Another copy changed this job. There is no room for a recovery job. Your edits are still on screen. Export CSV now before switching or closing.");
+      return false;
+    }
+  }
+  clearTimeout(_autoSaveTimer); _autoSaveTimer=null;
+  if(!blob){
+    if(!recovery){
+      _notify("This job was removed in another window. Open a saved job or export this copy.");
+      return true;
+    }
+    _jobApply(recovery);
+    _lsSet("cl_activeJob",recovery.id);
+    updateStatus(); plotPoints();
+    _notify("The original job was removed. Your edits are in "+recovery.name+".");
+    return true;
+  }
+  // Keep the earlier automatic merge for new shots only when the
+  // underlying controls and units still agree. Other changes stay separate.
   let mine=[],myConns=[];
-  if(why==="save"&&_jobPtsSeen){
-    mine=points.filter(p=>!_jobPtsSeen.has(p.Point)).map(p=>JSON.parse(JSON.stringify(p)));
-    const nums=new Set(mine.map(p=>p.Point));
-    myConns=plotConnections.filter(c=>c&&!c.type&&(nums.has(c.from)||nums.has(c.to))).map(c=>JSON.parse(JSON.stringify(c)));
+  if(recovery&&_jobPtsSeen&&local.units===blob.units&&local.footKind===blob.footKind&&
+      local.surveyMode===blob.surveyMode&&JSON.stringify(local.geoAnchor)===JSON.stringify(blob.geoAnchor)&&
+      local.combinedScaleFactor===blob.combinedScaleFactor){
+    const remote=new Map(blob.points.map(p=>[p.Point,p]));
+    const same=p=>{
+      const q=remote.get(p.Point);
+      return q&&p.Easting===q.Easting&&p.Northing===q.Northing&&p.Elevation===q.Elevation;
+    };
+    const existing=local.points.filter(p=>_jobPtsSeen.has(p.Point));
+    if(existing.length===_jobPtsSeen.size&&existing.every(same)){
+      const additions=local.points.filter(p=>!_jobPtsSeen.has(p.Point));
+      if(additions.every(p=>p.Type==="Shot")) mine=additions;
+      const nums=new Set(mine.map(p=>p.Point));
+      myConns=local.plotConnections.filter(c=>c&&!c.type&&(nums.has(c.from)||nums.has(c.to)));
+    }
   }
   _jobApply(blob);
   const kept=[];
   if(mine.length){
     const map={};
-    let next=points.reduce((m,p)=>p.Point>m?p.Point:m,0)+1;
+    let next=mine.concat(points).reduce((m,p)=>p.Point>m?p.Point:m,0)+1;
     mine.forEach(p=>{
       const was=p.Point;
       if(points.some(q=>q.Point===was)){ p.Point=next++; }
       map[was]=p.Point; points.push(p); kept.push(was===p.Point?"#"+was:"#"+was+"→#"+p.Point);
     });
+    mine.forEach(p=>{ for(const k of ["From","BSPt","bsPt"]) if(map[p[k]]!=null) p[k]=map[p[k]]; });
     myConns.forEach(c=>{ c.from=map[c.from]!=null?map[c.from]:c.from; c.to=map[c.to]!=null?map[c.to]:c.to;
       if(points.some(q=>q.Point===c.from)&&points.some(q=>q.Point===c.to)) plotConnections.push(c); });
     pointCounter=Math.max(pointCounter,next);
-    saveData();   // this copy is current now, so the merged job saves
+    if(saveData()===false){
+      _notify("Check the recovery job "+recovery.name+" before continuing. The combined job could not be saved.");
+      return false;
+    }
+    if(why==="switch") _autoSaveFlush();
   }
   try{ updateStatus(); plotPoints(); }catch(e){}
-  try{ _notify(why==="save"
-    ? "This job was changed in another open copy of ChainLink, so that version is loaded here."+(kept.length?" Your new point"+(kept.length>1?"s were":" was")+" kept: "+kept.join(", ")+".":"")+" Any other change made in this window since then was NOT saved — redo it, and close the other copy."
-    : "This job was just changed in another open copy of ChainLink — the latest version is loaded here."); }catch(e){}
+  const merged=kept.length?" Your new points are here too: "+kept.join(", ")+".":"";
+  _notify("Loaded the other window's changes."+merged+(recovery?
+    " Your complete local version is in Job Manager as "+recovery.name+". Compare the jobs before continuing.":""));
   return true;
 }
 window.addEventListener("storage",e=>{
-  try{ if(_activeJobId&&_jobRamLive&&e.key===_jobRevKey(_activeJobId)&&e.newValue&&e.newValue!==_jobRevSeen) _jobReloadFromStorage("other"); }catch(x){}
+  try{ if(e.key===_jobRevKey(_activeJobId)&&_jobStale()) _jobReloadFromStorage("other"); }catch(x){}
 });
 document.addEventListener("visibilitychange",()=>{ try{ if(!document.hidden&&_jobStale()) _jobReloadFromStorage("other"); }catch(e){} });
 /* 4.8.14: the Job Manager list is a quick-select list. Taking a job off it hides
@@ -2045,8 +2096,10 @@ function _jobSummaryFrom(blob){
 }
 function _jobWriteBlob(blob){
   if(!blob||!blob.id) return false;
+  let data;
   try{
-    localStorage.setItem(_jobBlobKey(blob.id), JSON.stringify(blob));
+    data=JSON.stringify(blob);
+    localStorage.setItem(_jobBlobKey(blob.id),data);
   }catch(e){
     console.warn("[ChainLink] job save failed", e&&e.message);
     try{ if(typeof _saveFailShow==="function") _saveFailShow("full"); }catch(x){}
@@ -2058,8 +2111,10 @@ function _jobWriteBlob(blob){
   if(!_jobIndexSet(idx)) return false;
   if(_lsSet("cl_activeJob", blob.id)===false) return false;
   _activeJobId=blob.id;
+  _jobDiskSeen=data;
   const rev=_instanceId+":"+Date.now()+":"+(++_jobRevN);
   if(_lsSet(_jobRevKey(blob.id),rev)!==false) _jobRevSeen=rev;   // 4.8.25
+  _jobBaseline=_jobImage(blob);
   _jobPtsSeen=new Set((blob.points||[]).map(p=>p.Point));          // 4.8.30
   return true;
 }
@@ -2102,6 +2157,7 @@ function _jobCapture(){
 }
 function _jobApply(blob){
   if(!blob) return;
+  _jobDiskSeen=JSON.stringify(blob);
   window._relocateNew=null; if(typeof _relocateTarget!=="undefined")_relocateTarget=null;
   points=Array.isArray(blob.points)?blob.points:[];
   pointCounter=points.length?points.reduce((m,p)=>p.Point>m?p.Point:m,0)+1:1;
@@ -2157,6 +2213,7 @@ function _jobApply(blob){
   _jobRamLive=true;
   _jobRevSeen=_lsGet(_jobRevKey(_activeJobId));   // 4.8.25: the revision this copy now holds
   _jobPtsSeen=new Set(points.map(p=>p.Point));    // 4.8.30
+  _jobBaseline=_jobImage(_jobCapture());
   _undoRestore(_activeJobId);   // 4.8.10: bring this job's undo history back
   try{ _anchorAudit("open"); }catch(e){}
 }
@@ -2194,11 +2251,14 @@ function _sanitizeJobData(){
 }
 function _jobCommitActive(){
   if(!_jobRamLive || !_activeJobId) return true;
-  if(_jobStale()) return true;   // 4.8.25: another copy saved a newer version — don't write over it
-  _autoSaveFlush();              // 4.8.25: the folder copy gets this job's last change before a switch
+  if(_jobStale()) return _jobReloadFromStorage("switch");
   const blob=_jobCapture();
-  blob.id=_activeJobId;
-  return _jobWriteBlob(blob);
+  if(_jobImage(blob)!==_jobBaseline){
+    if(!_jobWriteBlob(blob)) return false;
+    _autoSaveToFile();
+  }
+  _autoSaveFlush();
+  return true;
 }
 function _jobPersistFromRam(){
   const id=_jobPendingNew?_jobNewId():(_activeJobId||_jobNewId());
@@ -2260,7 +2320,7 @@ function _jobMigrateFromLegacy(){
 function _jobOpen(id){
   if(!id) return;
   if(id===_activeJobId && _jobRamLive){ _hideJobScreen(); return; }
-  if(_jobRamLive && _activeJobId && _activeJobId!==id){ _jobCommitActive(); _undoPersistNow(); }
+  if(_jobRamLive && _activeJobId && _activeJobId!==id){ if(!_jobCommitActive()) return; _undoPersistNow(); }
   const blob=_jobReadBlob(id);
   if(!blob){ alert("That job is no longer in storage."); _showJobScreen(); return; }
   _jobPendingNew=false;
@@ -2409,7 +2469,7 @@ function _jobRenderList(){
 function _showJobScreen(){
   const js=document.getElementById("jobScreen");
   js.style.display="flex";
-  if(_jobRamLive && _activeJobId) _jobCommitActive();
+  if(_jobRamLive && _activeJobId && !_jobCommitActive()){ _hideJobScreen(); return; }
   _jobRenderList();
 }
 function _hideJobScreen(){
@@ -2427,7 +2487,7 @@ function jobNew(){
       if(jn===null){ _showJobScreen(); return; } // cancelled — go back
       if(!jn.trim()){ alert("Please enter a job name."); _showJobScreen(); return; }
       const name=jn.trim();
-      _stageNewJob(); // commits the previous job first; Cancel restores it
+      if(_stageNewJob()===false) return; // keep unsaved edits on screen
       openModal((modal,close)=>{
         modal.innerHTML="<h2>Start Point</h2><p class='info'>Locate Point 1 by phone GPS on the State Plane grid, or use assumed/manual coordinates.</p>";
         const mk=(t,cls,fn)=>{const b=document.createElement("button");b.className="btn "+cls;b.textContent=t;b.onclick=fn;modal.appendChild(b)};
@@ -2559,13 +2619,13 @@ function _defaultState() {
 
 function saveData() {
   // 4.8.25: another open copy saved this job since we last did — load theirs, don't erase it
-  if(_jobStale()){ _jobReloadFromStorage("save"); return; }
+  if(_jobStale()){ _jobReloadFromStorage("save"); return false; }
   // 4.7.20: one job write only — blob is source of truth.
   // Do not mirror the whole job into legacy cl_points/cl_deedPlot/etc on every shot
   // (that tripled storage and JSON work). Global UI prefs stay small keys.
   if(!_jobPersistFromRam()){
     updateStatus(); plotPoints();
-    return;
+    return false;
   }
   _lsSet("cl_version",    APP_VERSION);
   _lsSet("cl_showLabels", String(showLabels));
@@ -2606,28 +2666,58 @@ function _autoSaveFlush(){
   clearTimeout(_autoSaveTimer); _autoSaveTimer=null;
   _autoSaveWrite();
 }
-async function _autoSaveWrite(){
-    _autoSaveTimer=null;
-    if(!_dirHandle) return;
-    try{
-      // built before the first await, so it is THIS job's data even if a switch follows
-      const csv = _buildCSV();
-      const fname = _csvCopyName();
-      const fh = await _dirHandle.getFileHandle(fname,{create:true});
-      const w  = await fh.createWritable();
-      await w.write(csv); await w.close();
-      // Flash a subtle indicator
-      const ind = document.getElementById("autoSaveInd");
-      if(ind){ ind.textContent="✓ saved"; ind.style.opacity="1";
-               setTimeout(()=>ind.style.opacity="0",1500); }
-    } catch(e){
-      // 4.8.4: say so — a failed write used to be silent
-      const nm=(_dirHandle&&_dirHandle.name)||"the save folder";
-      if(e&&e.name==="NotAllowedError"){ _dirSaved=_dirHandle||_dirSaved; _dirHandle=null; }
-      _folderBanner("Couldn't write the CSV copy to \u201c"+nm+"\u201d — tap Resume");
-    }
+// Keep the last three different CSVs. Archive the old file before replacing
+// it, including on the first save after upgrading. No cursor in phone storage.
+let _csvQueue=Promise.resolve();
+async function _csvWriteFile(handle,data){
+  const w=await handle.createWritable();
+  try{ await w.write(data); await w.close(); }
+  catch(e){ try{ await w.abort(); }catch(_){} throw e; }
 }
-
+function _csvWriteCopy(dir,name,csv,id,rev){
+  const write=async()=>{
+    const stale=()=>id&&(_lsGet(_jobRevKey(id))!==rev||(id===_activeJobId&&_jobStale()));
+    if(stale()) throw new Error("Job changed before folder save");
+    const file=await dir.getFileHandle(name,{create:true});
+    const old=await file.getFile();
+    if(old.size){
+      const previous=await old.text();
+      if(previous===csv) return;
+      const stem=name.slice(0,-4)+".recovery-"+(id||"local")+"-";
+      let slot,oldest=Infinity;
+      for(let i=1;i<=3;i++){
+        const h=await dir.getFileHandle(stem+i+".csv",{create:true});
+        const f=await h.getFile();
+        if(!f.size){slot=h;break;}
+        if(f.lastModified<oldest){oldest=f.lastModified;slot=h;}
+      }
+      await _csvWriteFile(slot,previous);
+    }
+    if(stale()) throw new Error("Job changed during folder save");
+    await _csvWriteFile(file,csv);
+  };
+  // One queue per window, plus a shared lock across tabs where supported.
+  const run=()=>navigator.locks?.request?navigator.locks.request("chainlink-csv",write):write();
+  const task=_csvQueue.then(run);
+  _csvQueue=task.catch(()=>{});
+  return task;
+}
+async function _autoSaveWrite(){
+  _autoSaveTimer=null;
+  const dir=_dirHandle, id=_activeJobId, rev=_jobRevSeen;
+  if(!dir||_jobStale()||!_jobRamLive||_jobPendingNew) return;
+  try{
+    // Capture the folder, name, data and revision together before any await.
+    await _csvWriteCopy(dir,_csvCopyName(),_buildCSV(),id,rev);
+    const ind=document.getElementById("autoSaveInd");
+    if(ind){ ind.textContent="✓ saved"; ind.style.opacity="1";
+             setTimeout(()=>ind.style.opacity="0",1500); }
+  }catch(e){
+    if(_dirHandle!==dir||(id===_activeJobId&&rev!==_jobRevSeen)) return;
+    if(e&&e.name==="NotAllowedError"){ _dirSaved=dir; _dirHandle=null; }
+    _folderBanner("Couldn't write the CSV copy to “"+dir.name+"” — tap Resume");
+  }
+}
 
 // RFC-4180-style field quoting — wrap if the value contains comma, quote, or newline
 function _csvField(v){
@@ -4494,20 +4584,19 @@ function exportFieldbook(){
 
 async function saveToFile(){
   const csv = _buildCSV();
+  const id=_activeJobId, rev=_jobRevSeen, fname=_csvCopyName();
+  const count=points.length, lines=plotConnections.length, unit=units;
 
   if(typeof window.showDirectoryPicker === 'function'){
     try{
       const dir=await _getDir();
       if(dir){
-        const fname=jobName.replace(/[^a-zA-Z0-9_-]/g,"_")+".csv";
-        const fh=await dir.getFileHandle(fname,{create:true});
-        const w=await fh.createWritable();
-        await w.write(csv); await w.close();
+        await _csvWriteCopy(dir,fname,csv,id,rev);
         showResult("✓ Saved",[
           {lbl:"File:",    val:_esc(fname)},
-          {lbl:"Points:",  val:String(points.length)},
-          {lbl:"Lines:",   val:String(plotConnections.length)},
-          {lbl:"Units:",   val:units},
+          {lbl:"Points:",  val:String(count)},
+          {lbl:"Lines:",   val:String(lines)},
+          {lbl:"Units:",   val:unit},
         ],[{txt:"Change Folder",cls:"blue",fn:()=>{_dirHandle=null;saveToFile()}}]);
         return;
       }
@@ -4519,7 +4608,6 @@ async function saveToFile(){
   // mechanism built for that context — native sheet -> Files/Drive/etc.
   openModal((modal,close)=>{
     modal.innerHTML=`<h2>📤 Export CSV</h2><p class="info">Save via the share sheet, download, or copy. Connections and settings are embedded.</p>`;
-    const fname=jobName.replace(/[^a-zA-Z0-9_-]/g,"_")+".csv";
     let shareFile=null;
     try{ shareFile=new File([csv],fname,{type:"text/csv"}); }catch(e){}
     if(shareFile&&navigator.canShare&&navigator.canShare({files:[shareFile]})){
@@ -4735,7 +4823,8 @@ function _doParseCSV(text,fname,colMap,embeddedMeta){
       used.add(q.Point);
     });
     if(_jobFileAsNew){
-      _jobCommitActive(); _undoPersistNow();
+      if(!_jobCommitActive()){ _jobFileAsNew=false; return; }
+      _undoPersistNow();
       _snapshots=[]; _redoStack=[];   // 4.8.10: the previous job's undo steps stay with that job
       _jobPendingNew=true;
       _jobFileAsNew=false;
@@ -6330,7 +6419,7 @@ function _processShot(fields, is3D, ih, occ){
   undoStack.push(p); // legacy
   if(fields.line!=="none") plotConnections.push({from:occ.Point,to:ptNum,style:fields.line});
   recentShots.push({pt:ptNum,desc:fields.desc,hd:hd.toFixed(2)});
-  saveData();
+  if(saveData()===false) return; // no success/occupy action for a superseded shot
   if(navigator.vibrate) navigator.vibrate(30);
 
   const resultRows = [
@@ -6511,7 +6600,8 @@ function _showTwoFaceResult(avgAz,avgSD,avgVA,hd,collimErr,indexErr,E,N,Z,occ,is
         From:occ.Point, Flag:""
       };
       points.push(newPt);
-      saveData(); updateStatus(); plotPoints();
+      if(saveData()===false) return;
+      updateStatus(); plotPoints();
       showResult("✓ Shot Stored",[
         {lbl:"Point #:",val:String(newPt.Point)},
         {lbl:"N:",val:N.toFixed(4)},{lbl:"E:",val:E.toFixed(4)},
@@ -9004,13 +9094,18 @@ function _computePolyArea(poly,explicitCurves){
     }
     const runPts=runIdx.map(k=>poly[k]); runPts.push(poly[(j+1)%n]);
     if(runPts.length>=3){
-      const a=runPts[0], b=runPts[Math.floor(runPts.length/2)], c=runPts[runPts.length-1];
-      const ax=a.Easting,ay=a.Northing,bx=b.Easting,by=b.Northing,cx=c.Easting,cy=c.Northing;
-      const D=2*(ax*(by-cy)+bx*(cy-ay)+cx*(ay-by));
+      // The last vertex of a closed ring repeats the first. Select distinct
+      // thirds and solve relative to a to avoid cancellation at grid scale.
+      const ring=runIdx.length===n&&n>=3;
+      const a=runPts[0], b=runPts[ring?Math.floor(n/3):Math.floor(runPts.length/2)];
+      const c=runPts[ring?Math.floor(2*n/3):runPts.length-1];
+      const bx=b.Easting-a.Easting,by=b.Northing-a.Northing;
+      const cx=c.Easting-a.Easting,cy=c.Northing-a.Northing;
+      const D=2*(bx*cy-by*cx);
       if(Math.abs(D)>1e-10){
-        const ux=((ax*ax+ay*ay)*(by-cy)+(bx*bx+by*by)*(cy-ay)+(cx*cx+cy*cy)*(ay-by))/D;
-        const uy=((ax*ax+ay*ay)*(cx-bx)+(bx*bx+by*by)*(ax-cx)+(cx*cx+cy*cy)*(bx-ax))/D;
-        const R=Math.hypot(ax-ux,ay-uy);
+        const ux=a.Easting+((bx*bx+by*by)*cy-(cx*cx+cy*cy)*by)/D;
+        const uy=a.Northing+((cx*cx+cy*cy)*bx-(bx*bx+by*by)*cx)/D;
+        const R=Math.hypot(a.Easting-ux,a.Northing-uy);
         const tol=Math.max(0.02,R*1e-4);
         const onCircle=runPts.every(p=>Math.abs(Math.hypot(p.Easting-ux,p.Northing-uy)-R)<tol);
         if(onCircle){
@@ -10631,45 +10726,39 @@ function _arc3PointDraw(){
 }
 
 function _generateArcPoints(center,R,startBrg,endBrg,dir,interval){
-  // Convert bearings to standard math angles (CCW from east)
-  // Bearing is CW from north: mathAngle = 90 - bearing
-  const brgToRad = b => (90-b)*Math.PI/180;
-  let startRad = brgToRad(startBrg);
-  let endRad   = brgToRad(endBrg);
-
-  // Arc sweep
-  let sweep;
-  if(dir==="cw"){
-    // CW in bearing = decreasing math angle
-    sweep = startRad - endRad;
-    if(sweep<=0) sweep += 2*Math.PI;
-    sweep = -sweep; // negative = CW in math space
-  } else {
-    sweep = endRad - startRad;
-    if(sweep<=0) sweep += 2*Math.PI;
-  }
-
-  const arcLen = Math.abs(sweep)*R;
-  const nIntervals = Math.max(1,Math.round(arcLen/interval));
-  const dRad = sweep/nIntervals;
+  const startRad=(90-startBrg)*Math.PI/180;
+  const diff=(dir==="cw"?endBrg-startBrg:startBrg-endBrg)%360;
+  const turn=diff<0?diff+360:diff;
+  const full=turn===0;
+  const sweep=(dir==="cw"?-1:1)*(turn||360)*Math.PI/180;
+  const arcLen=Math.abs(sweep)*R;
+  if(!Number.isFinite(arcLen)||arcLen<=0||!Number.isFinite(interval)||interval<=0)
+    return alert("Check radius, bearings and interval.");
+  // Two spans define an open curve for Area. A ring needs three distinct points.
+  const nIntervals=Math.max(full?3:2,Math.ceil(arcLen/interval));
+  const count=full?nIntervals:nIntervals+1;
+  if(count>10000) return alert("More than 10,000 points. Increase the interval.");
+  const dRad=sweep/nIntervals;
 
   // Arc length info
   const delta = Math.abs(sweep)*180/Math.PI;
   const chord = 2*R*Math.sin(Math.abs(sweep)/2);
 
-  calculatorInput(`Generate ${nIntervals+1} points (incl. endpoints). Start at Point #:`,
+  calculatorInput(`Generate ${count} points (${full?"closed circle":"incl. endpoints"}, spacing ${(arcLen/nIntervals).toFixed(3)} ${units}). Start at Point #:`,
     String(pointCounter),startPtStr=>{
     if(!startPtStr)return;
-    let nextPt=parseInt(startPtStr); if(isNaN(nextPt))return;
+    let nextPt=Number(startPtStr);
+    if(!Number.isSafeInteger(nextPt)||nextPt<1||!Number.isSafeInteger(nextPt+points.length+count))
+      return alert("Choose a valid starting point number.");
     alphaInput("Description prefix (e.g. ARC):","ARC",prefix=>{
       if(prefix===null)return;
-      const newPts=[];
-      for(let i=0;i<=nIntervals;i++){
+      const newPts=[],used=new Set(points.map(p=>p.Point));
+      for(let i=0;i<count;i++){
         const angle=startRad+i*dRad;
         const E=center.Easting +R*Math.cos(angle);
         const N=center.Northing+R*Math.sin(angle);
         const Z=center.Elevation||0;
-        while(_ptExists(nextPt))nextPt++;
+        while(used.has(nextPt))nextPt++;
         newPts.push({
           Point:nextPt,Northing:N,Easting:E,Elevation:Z,
           Type:"COGO",Flag:"",ih:0,
@@ -10679,14 +10768,15 @@ function _generateArcPoints(center,R,startBrg,endBrg,dir,interval){
       }
       // Add all points
       _takeSnapshot("Generate Arc Points"); newPts.forEach(p=>points.push(p));
-      pointCounter=nextPt;
-      // Connect them with dashed arc line
-      for(let i=0;i<newPts.length-1;i++){
+      pointCounter=Math.max(pointCounter,nextPt);
+      // Close a full ring by reference, without storing another start point.
+      for(let i=0;i<nIntervals;i++){
         // 4.8.22: tagged, so COGO Area treats only these dashed runs as a curve
-        plotConnections.push({from:newPts[i].Point,to:newPts[i+1].Point,style:"dashed",gen:"arcpts"});
+        plotConnections.push({from:newPts[i].Point,to:newPts[(i+1)%count].Point,style:"dashed",gen:"arcpts"});
       }
-      saveData();
+      if(saveData()===false) return;
       showResult("✓ Arc Generated",[
+        {lbl:"Arc spacing:",val:(arcLen/nIntervals).toFixed(3)+" "+units},
         {lbl:"Points:",val:String(newPts.length)},
         {lbl:"Arc Length:",val:arcLen.toFixed(3)+" "+units},
         {lbl:"Delta:",val:toDMS(Math.abs(delta))},
@@ -17375,7 +17465,8 @@ function _zoomToGround(unitsAcross){
   setTimeout(()=>{ if(viewScale===setAt) apply(); },350);
 }
 function _stageNewJob(){
-  _jobCommitActive(); _undoPersistNow();
+  if(!_jobCommitActive()) return false;
+  _undoPersistNow();
   _jobPendingNew=true;
   _jobRamLive=false;
   _stageNewJobScratch();
@@ -19599,6 +19690,7 @@ const HELP_TOPICS = [
 <p>ChainLink stores multiple jobs on your phone. ENTER FIELD MODE reopens the job you were last in; open the Job Manager any time with <strong>Project → Job Manager</strong>, or <strong>☰ → Switch job</strong>.</p>
 <p>Each job card shows its point count, connections, units, imported deed records, and when it was last saved, with the one you're in marked <strong>ACTIVE</strong>. Tapping a card swaps the active job — the current job is saved automatically first. The ✕ on a card deletes that job only.</p>
 <p>Each job is stored in its own slot on the phone, so jobs never bleed into each other: points, connections, polylines, deed records, undo history, and instrument settings all belong to the job that made them.</p>
+<p>If another window saves first, look for a <strong>recovery</strong> job in Job Manager. It holds your local edits separately. Check both jobs and the point numbers before continuing. Use one window per job.</p>
 <h3>Renaming a Job</h3>
 <p>Tap <strong>Project → Rename Job</strong>. The CSV filename used by Save CSV follows the job name.</p>
 <div class="tip">Switching jobs never deletes data — every job keeps its own points, connections, polylines, records, and instrument settings.</div>`},
@@ -19629,6 +19721,7 @@ const HELP_TOPICS = [
     body:`<h3>Auto-Save</h3>
 <p>ChainLink saves to your phone's local storage after every action. You won't lose data if the app closes — and saved jobs survive app updates to new versions. That copy lives inside the app, though: clearing the browser's data or uninstalling the app removes it. In Chrome on Android or a computer, every new job asks for a <strong>Save Folder</strong> — a CSV copy is written there after every change, a real file you can open, back up or send. The folder is remembered; if the phone asks to confirm it again after a restart, or a write fails, a banner says the copy is paused and <strong>Resume</strong> picks it back up. Browsers that can't write to a folder (iPhone Safari, Firefox) save on the device only — use Project → Export → CSV for a copy.</p>
 <h3>CSV Backup</h3>
+<p>With folder access, the regular CSV holds the latest copy. Up to three earlier versions have <strong>.recovery-</strong> in their names. Sort by date modified to find the newest. To restore one separately, use <strong>Job Manager → Load Job from File</strong> and select that CSV. Check the restored points before continuing.</p>
 <p>Tap <strong>Project → Export → CSV to Folder</strong>. The CSV includes all points plus an embedded metadata line that restores connections, settings, flags, and raw observation data (instrument readings, slope distances, zenith angles, HI/TH) when loaded back. Descriptions containing commas are quoted properly.</p>
 <h3>DXF Export</h3>
 <p>Tap <strong>Project → Export → DXF</strong>. On the installed app your phone's <strong>share sheet</strong> opens — send it to Drive, Files, or email; in a desktop browser it downloads directly. Points on POINTS layer, labels on LABELS, solid lines on LINES, dashed on DASHED. Readable by AutoCAD, Civil 3D, and most CAD software.</p>
@@ -19935,7 +20028,7 @@ const HELP_TOPICS = [
     preview:"Generate or draw arcs by center+radius or 3-point",
     body:`<h3>Arc / Curve Layout — Four Methods</h3>
 <ul>
-<li><strong>Center + Radius — Generate Points</strong> — evenly spaced points along the arc at a specified interval</li>
+<li><strong>Center + Radius — Generate Points</strong> — equal spacing at or below the requested interval. A full circle closes back to its first point. Open arcs have at least two spans and circles have at least three. The limit is 10,000 points per operation.</li>
 <li><strong>3-Point — Generate Points</strong> — fit a circle through three stored points, generate arc points</li>
 <li><strong>Center + Radius — Draw Only</strong> — draws the arc as a green curve with no new points</li>
 <li><strong>3-Point — Draw Only</strong> — fits and draws the arc from three points</li>

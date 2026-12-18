@@ -808,11 +808,120 @@ console.log('— 4.8.34: two-point deed fit preview, record scope and stale-job 
 }
 
 (async()=>{
+  console.log('— 4.8.35: recovery, concurrent edits and arc layout —');
+  const start=`confirmDialog=(m,cb)=>cb(false);atmosphericSetup=_folderStep=()=>{};
+    _stageNewJob();_startNewJob("Ridge",5000,5000,100);
+    const id=_activeJobId;let note="";_notify=m=>{note=m};`;
+  const conflict=(edit,action,remote='')=>J(boot(),`(()=>{
+    ${start}
+    const b=_jobReadBlob(id);b.points[0].Description="REMOTE";
+    ${remote}
+    localStorage.setItem(_jobBlobKey(id),JSON.stringify(b));
+    localStorage.setItem(_jobRevKey(id),"other:1");
+    ${edit}
+    ${action}
+    const row=_jobIndex().find(j=>j.id!==id);
+    const backup=row&&_jobReadBlob(row.id), saved=_jobReadBlob(id);
+    return JSON.stringify({backup,saved,active:_activeJobId,ram:points[0]?.Description,note});
+  })()`);
+  const local='points[0].Description="LOCAL";prismConstant=0.125;plotConnections=[];';
+  for(const action of ['saveData()','_jobReloadFromStorage("other")','_jobCommitActive()']){
+    const x=conflict(local,action);
+    t('reopen both versions after '+action,x.backup?.points[0].Description==="LOCAL"&&x.backup.prismConstant===0.125&&
+      x.saved.points[0].Description==="REMOTE"&&x.active===x.saved.id&&x.note.includes(x.backup.name),x.note);
+  }
+  for(const key of ['cl_job_','cl_jobs']){
+    const x=conflict(local,`const set=localStorage.setItem;localStorage.setItem=(k,v)=>{
+      if(k.startsWith("${key}"))throw Error("full");set(k,v)};
+      alert=m=>{note=m};saveData();_stageNewJob();`);
+    t('failed recovery keeps edits in RAM and blocks switching on '+key,x.ram==="LOCAL"&&!x.backup&&
+      x.saved.points[0].Description==="REMOTE"&&/export/i.test(x.note),x.note);
+  }
+  const two='points.push({Point:2,Easting:5030,Northing:5000,Elevation:100,From:1,Type:"Shot"},{Point:3,Easting:5050,Northing:5000,Elevation:100,From:2,BSPt:2,Type:"Shot"});plotConnections=[{from:2,to:3,style:"solid"}];';
+  const moved=conflict(two,'saveData()','b.points[0].Easting+=100;');
+  t('a moved control keeps local shots separate',moved.saved?.points.length===1&&moved.backup?.points.length===3,moved.note);
+  const chain=conflict(two,'saveData()','b.points.push({Point:2,Easting:5000,Northing:5100,Elevation:100});');
+  const child=chain.saved?.points.find(p=>p.Easting===5050),parent=chain.saved?.points.find(p=>p.Easting===5030);
+  t('renumbered shot stays linked to its occupation and backsight',parent&&child&&child.From===parent.Point&&child.BSPt===parent.Point&&
+    chain.saved.plotConnections.some(c=>c.from===parent.Point&&c.to===child.Point),chain.note);
+  const del=conflict(local,'localStorage.removeItem(_jobRevKey(id));localStorage.removeItem(_jobBlobKey(id));_jobIndexSet([]);saveData();');
+  t('a deleted job stays deleted while local edits survive separately',!del.saved&&del.backup?.points[0].Description==="LOCAL"&&del.active===del.backup.id,del.note);
+
+  const arc=(start,end,dir,interval)=>J(boot(),`(()=>{
+    points=[];plotConnections=[];pointCounter=100;let msg="";
+    showResult=saveData=()=>{};calculatorInput=(m,d,cb)=>cb("1");alphaInput=(m,d,cb)=>cb("ARC");
+    alert=m=>{msg=m};
+    _generateArcPoints({Easting:1800000,Northing:1200000,Elevation:9},10,${start},${end},"${dir}",${interval});
+    const pts=points.map(p=>[p.Easting-1800000,p.Northing-1200000]);
+    const last=plotConnections[plotConnections.length-1];
+    return JSON.stringify({pts,n:points.length,closed:last?.to===1,edges:plotConnections.length,
+      tagged:plotConnections.every(c=>c.gen==="arcpts"&&c.style==="dashed"),pointCounter,msg,
+      area:points.length>=3&&points.length<100?_computePolyArea(points,[]):null});
+  })()`);
+  for(const dir of ["cw","ccw"]){
+    const sign=dir==="cw"?1:-1;
+    const p=arc(0,sign===1?90:270,dir,7);
+    t(dir+' quarter arc stays under 7 and preserves the high next number',p.n===4&&p.pointCounter===100&&p.tagged&&
+      p.pts.every(([e,n],i)=>near(e,sign*10*Math.sin(i*Math.PI/6),1e-8)&&near(n,10*Math.cos(i*Math.PI/6),1e-8)),p.n);
+    const ring=arc(30,30,dir,8);
+    t(dir+' closes with eight unique vertices and a tagged last edge',ring.closed&&ring.n===8&&ring.edges===8&&ring.tagged&&
+      new Set(ring.pts.map(p=>p.join())).size===8,ring.n);
+    t(dir+' full ring integrates as a circle on grid coordinates',ring.area?.arcUsed&&near(ring.area.area,100*Math.PI,1e-6)&&
+      near(ring.area.perimeter,20*Math.PI,1e-7),ring.area);
+  }
+  const coarse=arc(0,360,'cw',100);
+  t('0 and 360 close with at least three vertices',coarse.closed&&coarse.n===3,coarse.n);
+  const huge=arc(0,90,'cw',0.0015);
+  t('too many points rejected before storage',huge.n===0&&!!huge.msg,huge.n);
+
+  const folder=boot();
+  const files=await folder.run(`(async()=>{
+    ${start}
+    const disk={},mt={};let tick=0,fail=false,banner=false;
+    _folderBanner=()=>{banner=true};
+    _dirHandle={name:"Test",getFileHandle:async n=>({
+      getFile:async()=>({size:(disk[n]||"").length,lastModified:mt[n],text:async()=>disk[n]}),
+      createWritable:async()=>{let data;return {write:async v=>{data=v;},
+        close:async()=>{if(fail&&n.includes(".recovery-"))throw Error("full");disk[n]=data;mt[n]=++tick;},abort:async()=>{}};}
+    })};
+    const write=async k=>{points[0].Description="JOB"+k;await _autoSaveWrite();};
+    for(let k=1;k<=5;k++)await write(k);
+    const versions=()=>Object.keys(disk).filter(k=>k!=="Ridge.csv").map(k=>disk[k].match(/JOB./)[0]).sort().join();
+    const rotated=versions();await write(5);const repeat=versions();
+    fail=true;await write(6);const intact=disk["Ridge.csv"].includes("JOB5");
+    fail=false;await write(7);const resumed=disk["Ridge.csv"].includes("JOB7");
+    const key=Object.keys(disk).find(k=>k.includes(".recovery-")&&disk[k].includes("JOB5"));
+    _dirHandle=null;
+    if(key){_jobFileAsNew=true;_parseCSV(disk[key],key);}
+    return {rotated,repeat,intact,resumed,banner,restored:!!key&&_activeJobId!==id&&points[0].Description==="JOB5"};
+  })()`);
+  t('three earlier versions rotate, unchanged save leaves them intact',files.rotated==="JOB2,JOB3,JOB4"&&files.repeat===files.rotated,files);
+  t('failed archive preserves primary and next save succeeds',files.intact&&files.banner&&files.resumed,files);
+  t('older CSV reopens as a separate job through the real importer',files.restored,files);
+
+  // Two separate VMs share one localStorage. Interrupt the first writer
+  // between its job data write and its revision stamp.
+  {
+    const left=boot(),right=boot();
+    left.run(`(()=>{${start}})()`);
+    right.ctx.localStorage=left.ctx.localStorage;
+    right.run('loadData();points[0].Description="RIGHT"');
+    left.run('points[0].Description="LEFT";saveData()');
+    const both=right.run('saveData();_jobIndex().map(j=>_jobReadBlob(j.id).points[0].Description).sort().join()');
+    t('two open apps preserve competing edits to the same existing point',both==="LEFT,RIGHT",both);
+    const mid=left.run(`(()=>{
+      const id=_activeJobId,blob=_jobReadBlob(id);blob.points[0].Description="PARTIAL";
+      localStorage.setItem(_jobBlobKey(id),JSON.stringify(blob));
+      points[0].Description="LAST";saveData();
+      return _jobIndex().map(j=>_jobReadBlob(j.id).points[0].Description).sort().join();
+    })()`);
+    t('job data changed before the revision stamp is protected',mid==="LAST,PARTIAL,RIGHT",mid);
+  }
   console.log('— 4.8.25: the folder copy gets the last change before a job switch —');
   const a=boot();
   sr(a,`(function(){confirmDialog=function(m,cb){cb(false)};atmosphericSetup=function(){};_folderStep=function(){};
     window.__files={};
-    _dirHandle={name:"F",getFileHandle:async function(n){return {createWritable:async function(){let buf="";return {write:async function(x){buf+=x;},close:async function(){window.__files[n]=buf;}};}};}};
+    _dirHandle={name:"F",getFileHandle:async function(n){return {getFile:async()=>({size:0}),createWritable:async function(){let buf="";return {write:async function(x){buf+=x;},close:async function(){window.__files[n]=buf;}};}};}};
     _startNewJob("OLD JOB",5000,5000,0);
     points.push({Point:2,Northing:5100,Easting:5000,Elevation:0,Type:"Shot",Flag:"",Description:"LAST SHOT",From:1});saveData();
     _stageNewJob&&_stageNewJob();   // switch away inside the 1.5 s debounce
