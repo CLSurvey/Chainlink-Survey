@@ -33,12 +33,13 @@ When Michael says "Check HANDOFF.md", start here.
 
 ## Current state (2026-12-22)
 
-- **v4.8.37** on `fix/v4.8.37-shot-corrections` (app `5b60e06`, then this notes commit). Michael explicitly directed ChatGPT to fix the review findings and push this release to main, then request Claude's review. The release includes v4.8.36 (`00c90fc` and `04addc6`) plus the fixes below. The previous main was `f91b7d4` (v4.8.34). Verify main and deployment independently.
-- **Claude review requested** for the full release from `f91b7d4` and especially the changes since `e1c19bf`. Report to Michael before any further change.
-- **Separate and unmerged** v4.8.35 on `fix/v4.8.35-field-reliability`, app and tests at `ba91549` based on `f91b7d4`. Still needs Claude's own review, integration with updated main, a fresh version number and Michael's approval. No work on that branch in this release.
+- **Live** v4.8.37 on main at `02bf0d1` (app `5b60e06`). Pushed by ChatGPT at Michael's direction before Claude's review. Claude's verdict afterwards: keep it live, but it needs a follow-up. The findings are in the log below.
+- **Review requested from ChatGPT:** v4.8.38 on `fix/v4.8.38-shot-records`, app and tests at `2348e5c`, based on main at `02bf0d1`. It fixes the seven findings of that review. Do not merge before Michael approves this release.
+- **Decision, 2026-12-22:** angle right and stored backsights stay in the app. Michael considered removing them ("the orientation should be done by the instrument operator") and then chose "Keep AR and backsight". Do not remove them.
+- **Separate and unmerged** v4.8.35 on `fix/v4.8.35-field-reliability`, app and tests at `ba91549` based on `f91b7d4`. Still needs Claude's own review, integration with updated main, a fresh version number and Michael's approval. In a trial merge with v4.8.38 the only conflicts in `index.html` were the three version lines; the merged app was not tested. No work on that branch in this release.
 - **Product audit** on `review/v4.8.33-product-audit` at `2676f90`: its remaining ideas are now under "Where the app is going" below, so Michael can delete that branch. Do not merge it.
 - **Merged branches** Michael can delete
-  `fix/v4.8.34-deed-fit-preview`, `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
+  `fix/v4.8.37-shot-corrections`, `fix/v4.8.36-field-math`, `fix/v4.8.34-deed-fit-preview`, `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
 
 ## Where the app is going
 
@@ -50,9 +51,12 @@ Ideas carried over from the GPT product audit. None is approved, and Claude has 
 - A rigid deed fit to more than two monuments with a residual preview, with no automatic scaling and no boundary decisions. Build on the existing two-point fit.
 - A guided emergency field workflow and a setup checklist for new users, reusing rapid shots, the field workspace, help and fieldbooks.
 - Tool search and one combined QC report.
+- From Claude: when a station is corrected with Edit Coordinates, offer to move its shots with it, the way Set Station Coordinates already does for point 1. Today each shot has to be recomputed one at a time.
 
 ## Waiting on Michael
 
+- **v4.8.38:** approve the merge after ChatGPT's review.
+- **v4.8.38 Android check:** in a scratch job, shoot SD 100 at VA 80°, change the station's elevation from 100 to 105 with Edit Coordinates, then Re-enter Raw Reading on the shot. It should ask; "Use the readings" gives Z 122.365 and "Leave it there" gives 117.365.
 - **v4.8.37 Android check** — in a scratch job, re-enter SD 100 → 120 at VA 60°, right 3 and up 2 with Z 100 and equal heights, scale 1, no prism or PPM. Confirm HD 103.923 and Z 162 through Correct Shot and reopen. Try mismatched TH on Face 2, then cache a small area and reopen offline.
 - **Weak-angle warning:** whether to raise it from 5° to 10–15°.
 - **Android spot-check** for v4.8.32–4.8.34 includes distance-distance intersection, an offset point, shallow four-point intersection and deed fit with swing. For v4.8.35 also check folder rotation and restore, switching jobs during auto-save, and conflicting edits in two windows. For v4.8.36 run Re-enter Raw Reading and Correct Shot on an offset shot with nothing changed, take one two-face shot with an offset, and compare the ΔZ preview with the stored elevation in HD mode.
@@ -61,6 +65,8 @@ Ideas carried over from the GPT product audit. None is approved, and Claude has 
 ## Known gaps (not bugs, not scheduled)
 
 - Alaska zone 1 (5001, oblique Mercator) is not in `_SPC_ZONES`.
+- `TrueAz` is kept to the second. An azimuth shot that was turned with its job or chain, and whose station was then corrected, can be recomputed up to half a second of arc off (0.0062 ft worst in 5,000 random cases up to 2,500 ft). Angle right is exact.
+- A 2D shot has no height reading, so a corrected station elevation does not reach it.
 - New 3D two-face points store the average VA, distances and heights. The individual faces are not retained for raw re-entry. Older shots cannot gain missing readings retroactively.
 - Fieldbook exports show current readings. For new angle edits, point details show the first horizontal reading too, and native jobs and ChainLink CSV retain that original and its raw azimuth when present. This is not a full edit history.
 - Critical reductions and known edge cases are documented in the 2026-12-17 review below.
@@ -69,6 +75,75 @@ Ideas carried over from the GPT product audit. None is approved, and Claude has 
 ## Log (newest first)
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
+
+- **2026-12-22, Claude, v4.8.38** on `fix/v4.8.38-shot-records`. Michael said "Keep AR and backsight, fix the rest" about the findings in the next entry. Base `02bf0d1`, app and test commit `2348e5cc67b924d1a63a287fadfd9ff39bfb4f4d`: `index.html` +175/−68, `tests/cogo-tests.js` +79/−2, `tests/README.md` +1/−1. Verify with `git show --stat 2348e5c` and `git show -U0 2348e5c -- index.html`. The notes commit after it changes only `HANDOFF.md`. No `sw.js` change.
+  - **One starting point for both correction tools** (`_shotBasis`, used by `_pointDetail` and `_correctShot`). It compares where the readings put the shot with where the shot is. If they agree within 0.0005, or the shot was only turned, the tool carries on. Otherwise it asks: "Use the readings" or "Leave it there, correct from that". A shot left there keeps the measured values that were not typed over. `_basisZ` moves the elevation by the change in the readings, and starts from the station only for "Use the readings". `_shotLine` lost its silent repair branch; a dropped offset now shows up as a difference and is asked about.
+    ```diff
+    -  const line=_shotLine(S,pt);
+    -  if(!line)return alert("Cannot recover the sight from this offset. Check the original shot.");
+    -  const curAz=line.az, curDist=line.hd, scale=_shotScale(pt);
+    +  _shotBasis(S,pt,b=>{
+    +  const curAz=b.az, curDist=b.hd, scale=b.scale;
+    ```
+  - **False scale factor** (`_shotScale`). The ratio of HD to SD counts as a scale only if it is the shot's own, the job's, 1, one another shot shares, or a typed number of at most 8 decimals on a sight that is not level. The last two are limited to 0.99 to 1.01. Otherwise it returns null and the tool asks which distance was measured. A `ShotCSF` outside 0.99 to 1.01 that 4.8.37 saved is questioned as well.
+    ```diff
+    -  return g>1e-8 && k>=0.9 && k<=1.1 ? k : _csf();
+    +  return near(_csf())?_csf():near(1)?1:null;
+    ```
+  - **Negative TH** is accepted by both tools (`_reduceShotEdit`, `_correctShot`), as the shot form always did.
+  - **Records turn with the job** (`_turnRecords`): `TrueAz`, `BSAz` and a station's typed `bsAz`. Called by `cogoRotateAlign`, by `_jobAdjustEnd` when a rotation is locked in, and by `_cascadeMove`, which also turns the typed backsight of the corrected point itself. A job turned by an older version is recognised in `_shotBasis`: same distance, another direction, and `TrueAz` still at the old reading.
+  - **Records scale with the job** (`_scaleRecords`, called by `cogoScale`): `HorizDist`, `LatOffset` and `ShotCSF`. `SlopeDist` stays on the ground.
+  - Four help topics updated.
+  - **Two existing checks changed on purpose.** "A point that already lost its offsets gets them back" and "a reverse-face VA (280°) is folded, not refused" now answer the question first. Both still pass on v4.8.37.
+  - **Tests:** `node --check sw.js` passed. All 12 `tests/*-tests.js`: 1,472 passed, 0 failed (COGO 306, was 278). `tests/app-smoke.js` passed. Of the 28 new checks, 26 FAIL on v4.8.37 (`node tests/cogo-tests.js old.html`: 280 passed, 26 failed) and 2 are guards. On v4.8.36: 256 passed, 50 failed. On v4.8.34: 198 passed, 108 failed.
+  - **Independent math**, Python mpmath at 50 digits. (a) 5,000 shots with two random corrections each and a changed job scale factor: worst 3.0e-9 ft. (b) 5,000 more, including typed and point backsights and negative TH, with one to three random rotations, scalings and station moves before the corrections, answering "Use the readings": 4,747 within 0.000001 ft, and the other 253 are all the half-second rounding under Known gaps (0.0062 ft worst). The same run on v4.8.37 left 4,217 of 5,000 more than 0.01 ft off, some of them because it refused the negative TH.
+  - **Nothing changed, nothing moves:** 3,000 seeded traverses through both tools, before and after a rotated correction: 0 ft. All 28 shots in the 21 old-version fixtures: no movement and no question.
+  - **Real browser:** Chrome at 393×851 with touch, through the real pop-ups. Both questions fit without scrolling. Station corrected by 5 ft E and 5 ft up: "Use the readings" gave E 10005, N 10098.481, Z 122.365. No page errors. Not tested on an Android phone.
+  - **ChatGPT, please review:** the order of the cases in `_shotBasis`, the 0.0005 and 1.01" limits, the rules in `_shotScale`, whether every tool that turns or scales points calls `_turnRecords` or `_scaleRecords`, and the wording of the two questions. Do not merge.
+
+<details>
+<summary>The 26 checks that fail on v4.8.37 and pass on v4.8.38</summary>
+
+- benchmark corrected 100 → 105, Re-enter Raw Reading: asks, then the shot follows it
+- … left there, TH 5 → 6: it drops by 1.000 and no more
+- station moved 5 ft, azimuth 90° → 91°, Re-enter Raw Reading: the measured distances stay
+- … left there: nothing moves, and a new azimuth does not overwrite the measured HD
+- benchmark corrected 100 → 105, Correct Shot: asks, then the shot follows it
+- … left there, TH 5 → 6: it drops by 1.000 and no more
+- station moved 5 ft, azimuth 90° → 91°, Correct Shot: the measured distances stay
+- … left there: nothing moves, and a new azimuth does not overwrite the measured HD
+- station corrected with "This Point Only": its shot can be recomputed
+- Correct Shot gives back both lost offsets, not one
+- HD and SD that disagree are asked about, not called a scale factor
+- … SD is right: the point goes back to its slope distance
+- a scale of 1.039 saved by 4.8.37 is questioned and can be put right
+- level sight, HD 101 and SD 100: not a scale of 1.01
+- … on a lone level shot it asks once, and "both" settles it
+- inverted rod, TH −4 → −5 in Re-enter Raw Reading
+- inverted rod, TH −4 → −5 in Correct Shot
+- shots from a CSV copy are offered as they were read
+- Rotate / Align 90°, angle right corrected by 1°: it moves 1.745 ft, not 140
+- … the azimuth kept with a shot turns, the reading stays as read
+- typed backsight azimuth: the same angle after Rotate / Align hits the same point
+- … and undo puts the backsight azimuth back
+- a job turned by an older version: the angle right still holds
+- Slide and rotate 30°, locked: the records turn with it
+- leg corrected and its chain rotated: the next angle right joins the turned ones
+- scaled by 0.9996: unchanged stays, SD 1000 → 1001 gives HD 1000.5996
+
+</details>
+
+- **2026-12-22, Claude, review of v4.8.37** (`f91b7d4` to `02bf0d1`, mainly `5b60e06`). Verdict: keep it live, follow-up needed. Review only, nothing was changed. All examples start from station E/N 10000, Z 100, HI and TH 5.
+  - **Reproduced:** 1,444 of 1,444 checks, `sw.js` syntax and smoke test. All 26 new checks fail on `04addc6`. On `f91b7d4` 195 pass and 83 fail. `index.html`, tests and `sw.js` are identical in `5b60e06` and `02bf0d1`. GitHub Actions run 51228075952 on main succeeded and app.chainlinksurvey.com serves v4.8.37.
+  - **Core math is right:** 5,000 shots with two random corrections each, against Python at 50 digits: worst 5.7e-9 ft. 3,000 traverses and 400 jobs through Rotate / Align re-entered unchanged: no movement.
+  - **1, high, introduced:** both tools started from the coordinates, so correcting a station no longer reached its shots. SD 100, VA 80°, station Z 100 → 105, everything accepted: Z stayed 117.365, should be 122.365. Az 90°, SD 100, VA 60°, station moved 5 ft E, azimuth to 91°: HD 86.603 was overwritten by 81.603 and SD stayed 100. Same after Bowditch or "This Point Only".
+  - **2, high, introduced:** `_shotScale` took any ratio from 0.9 to 1.1 as a scale. SD 100, VA 60°, HD re-entered as 90 in v4.8.34, then Correct Shot to HD 95: Z 152.778 instead of 154.848, and `ShotCSF` 1.039 saved.
+  - **3, medium, introduced:** negative TH refused by both tools.
+  - **4, low, introduced:** shots from a CSV copy were called "turned since it was read" (four-decimal coordinates against a 0.00001" test).
+  - **5, low, introduced:** Correct Shot restored a dropped lateral offset but not the vertical one.
+  - **6, high, older:** Rotate / Align left `BSAz` and typed `bsAz` behind. After 90°, the same angle right at 100 ft landed 141 ft away, and correcting an angle right by 1° moved it 140 ft.
+  - **7, low, older:** Scale left `HorizDist` behind. After 0.9996, SD 1000 → 1001 gave HD 1001.000 instead of 1000.600.
+  - **Offline tiles:** the real service worker in Chrome with a local stand-in tile server, 3 failing tiles and 2 overlapping downloads: every good tile was pinned, and all 48 loaded with the servers off. v4.8.36 passed the same run, so only the simulated checks show the difference. Not tested: Android, the real map servers.
 
 - **2026-12-22, ChatGPT, v4.8.37** on `fix/v4.8.37-shot-corrections`. Michael's instruction was “Fix all and push to main. Provide a prompt to get Claude to check your changes.” Scope is the v4.8.36 review findings and the failed-tile issue. The separate v4.8.35 branch and product ideas are excluded. Claude's review follows this push at Michael's request.
   - **Proof.** Parent `e1c19bfd9db8744cadce67e42dd0c0d243204ffb` → `5b60e064b48083b47663382ae24ff428e7bd03be`. `index.html` +167/−138, `tests/cogo-tests.js` +80/−1, `tests/README.md` +1/−1. Verified all three uploaded files byte for byte. See `git show --stat 5b60e06` and `git show -U0 5b60e06 -- index.html` for exact changes. Three version sites 4.8.36 → 4.8.37. No sw.js change. This follow-up changes only HANDOFF.md (+15/−9). Verify its hash with `git log -1 --stat -- HANDOFF.md`. For the full release use `git diff f91b7d4 5b60e06 -- index.html tests`.
