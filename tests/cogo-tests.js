@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.37 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.38 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -272,6 +272,7 @@ console.log('— 4.8.24: Correct Shot keeps the CSF off the elevation —');
     const r1={Z:pt.Elevation,SD:pt.SlopeDist};
     calculatorInput=function(l,d,cb){cb(/vertical angle/i.test(l)?"280.0000":d);};   // the same angle read on face 2
     pt.Elevation+=5;   // knocked off, so a refused reading would leave it wrong
+    showResult=function(t,r,b){const u=(b||[]).find(x=>/Use the readings/.test(x.txt));if(u)u.fn();};   // 4.8.38 asks
     _correctShot(pt,S);
     return JSON.stringify({r1,Z2:pt.Elevation,expZ:100+sd*Math.cos(za)});})()`);
   // the prompts round the defaults to 0.001, hence the tolerance (4.8.23 was 0.021 off)
@@ -857,7 +858,7 @@ console.log('— 4.8.36: offsets on re-entry, vertical HD, ΔZ preview, Check Sh
   t('… a shot without offsets still stays put', same(r.after,r.before)&&!r.al.length, r);
   r=REENTER({ans:[['Inst reading','90.0000']]},{offLat:'3',offVert:'2'});
   t('azimuth 0° → 90°: the offset turns with the shot', same(r.after,[10100,9997,102]), r);
-  r=REENTER({},{offLat:'3',offVert:'2'},'Object.assign(points.find(p=>p.Point===2),{Easting:10000,Northing:10100,Elevation:100});');
+  r=REENTER({},{offLat:'3',offVert:'2'},'Object.assign(points.find(p=>p.Point===2),{Easting:10000,Northing:10100,Elevation:100});',"const u=window.__res[0]&&window.__res[0].b.find(b=>/Use the readings/.test(b.txt));if(u)u.fn();");
   t('a point that already lost its offsets gets them back', same(r.after,[10003,10100,102]), r);
   const KID='points.push({Point:3,Easting:10013,Northing:10120,Elevation:110,Type:"Shot",Flag:"",From:2,TrueAz:"26°33\'54\\"",HorizDist:22.36});';
   const CHAIN=re=>`window.__res[0].b.find(b=>${re}.test(b.txt)).fn();`;
@@ -1109,6 +1110,82 @@ console.log('— 4.8.36: offsets on re-entry, vertical HD, ΔZ preview, Check Sh
   t('two-face heights and elevation survive repeated corrections',same(u.out,[5,6,1601],1e-8),u);
   u=run37({},steep,`surveyMode="2D";ans.push(['Corrected horiz','120']);correct();return [p.HorizDist,p.SlopeDist,p.Elevation];`);
   t('3D shot corrected after switching to 2D keeps a consistent SD and elevation',same(u.out,[120,240/Math.sqrt(3),102+120/Math.sqrt(3)],1e-8),u);
+  console.log('— 4.8.38: readings against coordinates, scale factors, turned and scaled jobs —');
+  // PICK answers the question the tools ask; Q is its title (undefined: nothing was asked)
+  const run38=(job,shot,body)=>run37(job,shot,`const S=points[0],PICK=re=>{const x=last(),y=x&&x.b.find(z=>re.test(z.txt));if(y)y.fn();return !!y;},Q=()=>last()&&last().t,
+    say=(...a)=>{ans.length=0;ans.push(...a);},rot=(az)=>{say(['Pivot','1'],['Second point','50'],['New azimuth',az]);cogoRotateAlign();ans.length=0;},r6=v=>+v.toFixed(6);${body}`);
+  const r6=v=>+v.toFixed(6);
+  const USE='/Use the readings/', LEAVE='/Leave it there/', z80=100+100*Math.cos(80*Math.PI/180);
+  for(const [tool,go] of [['Re-enter Raw Reading','raw()'],['Correct Shot','correct()']]){
+    u=run38({},{va:'80.0000'},`S.Elevation=105;${go};const q=Q(),b=p.Elevation;PICK(${USE});return [q,b,p.Elevation];`);
+    t('benchmark corrected 100 → 105, '+tool+': asks, then the shot follows it',u.out&&/Off Its Readings/.test(u.out[0])&&near(u.out[1],z80,1e-9)&&near(u.out[2],z80+5,1e-9),u);
+    u=run38({},{va:'80.0000'},`S.Elevation=105;say(['[Tt]arget [Hh]eight','6']);${go};PICK(${LEAVE});return p.Elevation;`);
+    t('… left there, TH 5 → 6: it drops by 1.000 and no more',near(u.out,z80-1,1e-9),u);
+    u=run38({},{az:'90.0000',va:'60.0000'},`S.Easting=10005;say(['reading|azimuth','91.0000']);${go};PICK(${USE});return [xyz(p),p.HorizDist,p.SlopeDist];`);
+    const hd=100*Math.sin(Math.PI/3), az=91*Math.PI/180;
+    t('station moved 5 ft, azimuth 90° → 91°, '+tool+': the measured distances stay',u.out&&same(u.out[0],[10005+hd*Math.sin(az),10000+hd*Math.cos(az),150],1e-8)&&near(u.out[1],hd,1e-9)&&near(u.out[2],100,1e-9),u);
+    u=run38({},{az:'90.0000',va:'60.0000'},`S.Easting=10005;const b=xyz(p);${go};PICK(${LEAVE});const c=xyz(p);say(['reading|azimuth|Azimuth','91.0000']);${go};PICK(${LEAVE});return [b,c,p.HorizDist,p.SlopeDist,r6(dist2D(S,p))];`);
+    t('… left there: nothing moves, and a new azimuth does not overwrite the measured HD',u.out&&same(u.out[0],u.out[1],0)&&near(u.out[2],hd,1e-9)&&near(u.out[3],100,1e-9)&&near(u.out[4],r6(hd-5),1e-5),u);
+  }
+  u=run38({},{},`currentPoint=p;p.ih=5;${SHOOT({pt:'3',az:'90.0000'})}say(['Corrected horiz','110']);correct();PICK(/This Point Only/);
+    const q=points.find(z=>z.Point===3);say();raw(q);const t1=Q();PICK(${USE});return [t1,xyz(q)];`);
+  t('station corrected with "This Point Only": its shot can be recomputed',u.out&&/Off Its Readings/.test(u.out[0])&&same(u.out[1],[10100,10110,100],1e-9),u);
+  u=run38({},{va:'80.0000',offLat:'3',offVert:'2'},`p.Easting=10000;p.Elevation-=2;correct();PICK(${USE});return xyz(p);`);
+  t('Correct Shot gives back both lost offsets, not one',same(u.out,[10003,10000+100*Math.sin(80*Math.PI/180),z80+2],1e-9),u);
+
+  // HD corrected without its SD by an older Re-enter Raw Reading: HD 86.603 → 90, SD still 100, VA 60°
+  const HALF="p.HorizDist=90;p.Northing=10090;delete p.ShotCSF;delete p.ShotInput;", t60=Math.tan(Math.PI/3);
+  u=run38({},{va:'60.0000'},`${HALF}say(['Corrected horiz','95']);correct();const q=Q();PICK(/^HD 90\\.000/);return [q,p.Elevation,p.SlopeDist,p.ShotCSF];`);
+  t('HD and SD that disagree are asked about, not called a scale factor',u.out&&/HD and SD Disagree/.test(u.out[0])&&near(u.out[1],100+95/t60,1e-8)&&near(u.out[2],95/Math.sin(Math.PI/3),1e-8)&&u.out[3]===1,u);
+  u=run38({},{va:'60.0000'},`${HALF}raw();PICK(/^SD 100\\.000/);return [xyz(p),p.HorizDist];`);
+  t('… SD is right: the point goes back to its slope distance',u.out&&same(u.out[0],[10000,10000+100*Math.sin(Math.PI/3),150],1e-8)&&near(u.out[1],100*Math.sin(Math.PI/3),1e-8),u);
+  u=run38({},{va:'60.0000'},`p.HorizDist=95;p.Northing=10095;p.SlopeDist=95/1.0392304845413265/Math.sin(Math.PI/3);p.ShotCSF=1.0392304845413265;p.Elevation=100+p.SlopeDist/2;raw();const q=Q();PICK(/^HD 95/);return [q,p.Elevation];`);
+  t('a scale of 1.039 saved by 4.8.37 is questioned and can be put right',u.out&&/Disagree/.test(u.out[0]||'')&&near(u.out[1],100+95/t60,1e-8),u);
+  u=run38({},{},"p.HorizDist=101;p.Northing=10101;delete p.ShotCSF;raw();return Q();");
+  t('level sight, HD 101 and SD 100: not a scale of 1.01',/Disagree/.test(u.out||''),u);
+  u=run38({csf:0.9997},{va:'60.0000'},`delete p.ShotCSF;combinedScaleFactor=1;const b=xyz(p);raw();const q=Q();say(['Corrected horiz','90']);correct();return [q===undefined,b,p.SlopeDist];`);
+  t('a real earlier scale factor is still recognised without asking',u.out&&u.out[0]===true&&near(u.out[2],90/0.9997/Math.sin(Math.PI/3),1e-8),u);
+  u=run38({csf:0.9997},{},`delete p.ShotCSF;combinedScaleFactor=1;const b=xyz(p);raw();const y=PICK(/^Both/);window.__res=[];raw();return [y,p.ShotCSF,Q()===undefined,b,xyz(p)];`);
+  t('… on a lone level shot it asks once, and "both" settles it',u.out&&u.out[0]&&near(u.out[1],0.9997,1e-12)&&u.out[2]&&same(u.out[3],u.out[4],1e-9),u);
+
+  // Inverted rod
+  for(const [tool,go] of [['Re-enter Raw Reading',"say(['Target Height','-5']);raw()"],['Correct Shot',"say(['Target height','-5']);correct()"]]){
+    u=run38({},{va:'80.0000',th:'-4'},`const b=p.Elevation;${go};return [b,p.Elevation,p.TH];`);
+    t('inverted rod, TH −4 → −5 in '+tool,u.out&&near(u.out[0],100+9+100*Math.cos(80*Math.PI/180),1e-9)&&near(u.out[1],u.out[0]+1,1e-9)&&u.out[2]===-5&&!u.al.length,u);
+  }
+
+  // A CSV copy keeps four decimals: that is not a turn
+  u=run38({hz:'ar'},{az:'95.3000',dist:'150.3',va:'70.0000'},`hzMode='az';${SHOOT({pt:'3',az:'33.1217',dist:'212.37',va:'84.1530',offLat:'-2.5',offVert:'1'})}jobName='T';_jobPendingNew=false;_jobRamLive=true;_activeJobId=_activeJobId||'csv38';
+    const csv=_buildCSV();_jobFileAsNew=true;_parseCSV(csv,'T.csv');surveyMode='3D';const o=[];
+    for(const n of [2,3]){const q=points.find(z=>z.Point===n),b=xyz(q);window.__ask=[];raw(q);o.push(window.__ask[0],JSON.stringify(b)===JSON.stringify(xyz(q)));}return o;`);
+  t('shots from a CSV copy are offered as they were read',u.out&&/^Angle right .*was 95\.3000/.test(u.out[0])&&/^Inst reading .*was 33\.1217/.test(u.out[2])&&u.out[1]&&u.out[3],u);
+
+  // Turning the job turns the records
+  u=run38({hz:'ar'},{az:'95.3000'},`rot('270.0000');const b=xyz(p);window.__ask=[];raw();const q=window.__ask[0],c=xyz(p);say(['Angle right','96.3000']);raw();return [q,b,c,r6(Math.hypot(p.Easting-b[0],p.Northing-b[1])),p.TrueAz,p.BSAz];`);
+  t('Rotate / Align 90°, angle right corrected by 1°: it moves 1.745 ft, not 140',u.out&&/^Angle right .*was 95\.3000/.test(u.out[0])&&same(u.out[1],u.out[2],1e-9)&&near(u.out[3],r6(200*Math.sin(Math.PI/360)),1e-5)&&near(u.out[5],270,1e-9),u);
+  u=run38({},{az:'45.0000'},`rot('270.0000');return [p.TrueAz,p.InstReading];`);
+  t('… the azimuth kept with a shot turns, the reading stays as read',u.out&&u.out[0]==='135°00\'00"'&&u.out[1]==='45.0000',u);
+  u=run38({hz:'ar'},{az:'90.0000'},`delete S.bsPt;S.bsAz=180;rot('270.0000');${SHOOT({pt:'3',az:'90.0000'})}const v=S.bsAz;undo();undo();return [r6(dist2D(p,points.find(z=>z.Point===3)||p)),v,points[0].bsAz];`);
+  const TB=run38({hz:'ar'},{az:'90.0000'},`delete S.bsPt;S.bsAz=180;rot('270.0000');${SHOOT({pt:'3',az:'90.0000'})}return [r6(dist2D(p,points.find(z=>z.Point===3))),S.bsAz];`);
+  t('typed backsight azimuth: the same angle after Rotate / Align hits the same point',TB.out&&TB.out[0]===0&&near(TB.out[1],270,1e-9),TB);
+  t('… and undo puts the backsight azimuth back',u.out&&near(u.out[1],270,1e-9)&&u.out[2]===180,u);
+  u=run38({hz:'ar'},{az:'95.3000'},`const k=points.find(z=>z.Point===50);for(const z of points){const dE=z.Easting-10000,dN=z.Northing-10000;z.Easting=10000+dN;z.Northing=10000-dE;}
+    const b=xyz(p);window.__ask=[];raw();const q=window.__ask[0];say(['Angle right','96.3000']);raw();return [q,r6(Math.hypot(p.Easting-b[0],p.Northing-b[1])),r6(p.BSAz)];`);
+  t('a job turned by an older version: the angle right still holds',u.out&&/^Angle right .*was 95\.3000/.test(u.out[0])&&near(u.out[1],r6(200*Math.sin(Math.PI/360)),1e-5)&&near(u.out[2],270,1e-6),u);
+  for(const lock of [true,false]){
+    u=run38({hz:'ar'},{az:'95.3000'},`S.bsAz=180;_jobAdjustStart(true);_jobRotateAbout(10000,10000,20);_jobRotateAbout(10000,10000,10);_jobAdjustEnd(${lock});return [p.BSAz,S.bsAz,p.TrueAz];`);
+    const w=lock?[210,210,'305°30\'00"']:[180,180,'275°30\'00"'];
+    t('Slide and rotate 30°, '+(lock?'locked: the records turn with it':'cancelled: they stay'),u.out&&near(u.out[0],w[0],1e-9)&&near(u.out[1],w[1],1e-9)&&u.out[2]===w[2],u);
+  }
+  u=run38({hz:'ar'},{},`delete S.bsPt;hzMode='az';p.bsAz=180;p.ih=5;currentPoint=p;hzMode='ar';${SHOOT({pt:'3',az:'90.0000'})}currentPoint=p;say(['Corrected azimuth','10.0000']);correct();rotate();
+    ${SHOOT({pt:'4',az:'90.0000'})}return [r6(dist2D(points.find(z=>z.Point===3),points.find(z=>z.Point===4)))];`);
+  t('leg corrected and its chain rotated: the next angle right joins the turned ones',u.out&&u.out[0]===0,u);
+
+  // Scaling the job
+  u=run38({},{dist:'1000',offLat:'3'},`say(['Scale factor','0.9996'],['Scale about','1']);cogoScale();say();const b=xyz(p);raw();correct();const c=xyz(p);say(['Slope Dist','1001']);raw();return [b,c,p.HorizDist,p.SlopeDist,Q()];`);
+  t('scaled by 0.9996: unchanged stays, SD 1000 → 1001 gives HD 1000.5996',u.out&&same(u.out[0],u.out[1],1e-9)&&near(u.out[2],1001*0.9996,1e-8)&&u.out[3]===1001,u);
+
+  // Last: this one replaces openModal
   const pin=J(a,`(function(){${JOB()}const imgs=[],ends=[];let done=0;
     satOn=true;satBasemap='esri';geoAnchor={E:0,N:0,conv:0,m2u:3937/1200,lat:34,mx:100,my:100};
     _viewTransform=()=>({scale:1,offX:0,offY:0});
