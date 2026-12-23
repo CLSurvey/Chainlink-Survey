@@ -5434,19 +5434,50 @@ function _formSD(dist,za){
   return s>0.0001 ? _applyAtm(dist)/s+_applyAtm(prismConstant) : null;
 }
 // Station-to-point ΔZ exactly as the shot will be stored; null until the readings are usable.
-// vertOff: the vertical offset, for the forms that store it.
-function _formDZ(fields,vertOff){
+function _formDZ(fields){
   const va=parseDMS(fields.va), d=parseFloat(fields.dist);
   if(isNaN(va)||va<0||va>=360||isNaN(d)||d<=0) return null;
   const sd=_formSD(d,va);
   if(sd===null) return null;
-  return sd*Math.cos(va*Math.PI/180)+(parseFloat(fields.ih)||0)-(parseFloat(fields.th)||0)+(vertOff||0);
+  return sd*Math.cos(va*Math.PI/180)+(parseFloat(fields.ih)||0)-(parseFloat(fields.th)||0)+(parseFloat(fields.offVert)||0);
 }
 // Lateral offset, perpendicular to the shot azimuth: + right (az+90°), - left (az-90°).
 function _applyLatOffset(E,N,az,latOff){
   if(!latOff) return {E,N};
   const perp=((az+(latOff>=0?90:-90)+360)%360)*Math.PI/180, d=Math.abs(latOff);
   return {E:E+d*Math.sin(perp), N:N+d*Math.cos(perp)};
+}
+/* 4.8.36: the sight behind a stored shot — azimuth and HD before the lateral offset went
+   on — worked back from the coordinates. Correct Shot measured to the offset point itself,
+   so it took the offset for part of the reading. */
+function _shotLine(S,p){
+  const D=dist2D(S,p), lat=parseFloat(p.LatOffset)||0, az=azimuth(S,p), a=Math.abs(lat);
+  if(!lat||D<=a) return {az,hd:D,lat:0};
+  const hd=Math.sqrt((D-a)*(D+a)), v=az-Math.atan2(lat,hd)*180/Math.PI;
+  return {az:((v%360)+360)%360,hd,lat};
+}
+// Two directions within `sec` seconds of each other
+function _sameAz(a,b,sec){ return Math.abs((((a-b)%360)+540)%360-180)<=sec/3600; }
+// A direction in any form the app writes: DDD.MMSS, 45°30'15" or N45°30'15"E, in either bearing mode
+function _anyAz(t){ t=String(t==null?"":t); const q=parseQuadrant(t); return isNaN(q)?parseDMS(t):q; }
+/* 4.8.36: a measured horizontal distance with the corrections of a stored shot, for the tools
+   that check or stake with one. 3D slope mode asks for SD and VA. 3D HD mode asks for the VA
+   only with a prism constant set: the constant lies on the line of sight, so only part of it
+   reaches the HD. hdLbl / sdLbl are the prompts, cb gets the grid HD. */
+function _askMeasHD(hdLbl,sdLbl,cb){
+  const is3D=surveyMode==="3D", slope=is3D&&distMode!=="HD";
+  calculatorInput(slope?sdLbl:hdLbl,"",s=>{
+    if(!s)return; const v=parseFloat(s);
+    if(isNaN(v)||v<=0){alert("Bad distance.");return}
+    if(!slope&&!(is3D&&prismConstant)){cb(_applyPPM(v+prismConstant));return}
+    calculatorInput("Vertical angle VA (DDD.MMSS, 90 = level):","90.0000",vs=>{
+      if(!vs)return; const va=parseDMS(vs);
+      if(isNaN(va)||va<0||va>=360||(slope&&va===0)){alert("Bad vertical angle (VA).");return}
+      const sd=_formSD(v,va);
+      if(sd===null){alert(_VERT_HD_MSG);return}
+      cb(sd*Math.abs(Math.sin(va*Math.PI/180))*_csf());
+    });
+  });
 }
 
 function atmosphericSetup(onDone){
@@ -5744,10 +5775,12 @@ function _doTakeShot(){
   _goShot();
 }
 /* ── Single-screen shot entry form ─────────────────────── */
-function _shotForm(prefillDesc, autoLine, onStore){
+let _shotFormRefresh=null;   // redraws the open shot form after an HI change
+// pre: {offLat, offVert, th} typed on Face 1, carried into the Face 2 form
+function _shotForm(prefillDesc, autoLine, onStore, pre){
   // 4.8.6: angle-right entry needs a backsight for this station first
   if(hzMode==="ar" && currentPoint && isNaN(_bsAzimuth(currentPoint))){
-    setBacksight(currentPoint, r=>{ if(r) _shotForm(prefillDesc,autoLine,onStore); }, true);
+    setBacksight(currentPoint, r=>{ if(r) _shotForm(prefillDesc,autoLine,onStore,pre); }, true);
     return;
   }
   const is3D = surveyMode==="3D";
@@ -5767,6 +5800,7 @@ function _shotForm(prefillDesc, autoLine, onStore){
     offLat: "0",      // lateral offset: + right, - left
     offVert:"0",      // vertical offset: + up, - down (3D only)
     _ar: hzMode==="ar", // 4.8.6: az holds an angle right from the station's backsight
+    ...(pre||{}),
   };
   let activeField = "az";
   let formErr = "", vaSeen = false;   // 4.8.7: inline error text; zenith visited (3D)
@@ -5787,8 +5821,6 @@ function _shotForm(prefillDesc, autoLine, onStore){
     }
     const storeLabel=()=>{ const n=nextField(); return n ? "NEXT ▸ "+({az:"ANGLE",dist:"DIST",va:"VA"})[n] : "✓ STORE SHOT"; };
     function syncStore(){ const sb=modal.querySelector(".np-ok"); if(sb) sb.textContent=storeLabel(); }
-    // 4.8.36: the ΔZ that will be stored. A two-face shot (onStore) stores no offsets.
-    function _previewDZ(){ return _formDZ(fields,onStore?0:parseFloat(fields.offVert)||0); }
     function clearErr(){ if(!formErr) return; formErr=""; const e=modal.querySelector(".sf-err"); if(e) e.remove(); }
     function storeOrNext(){
       const n=nextField();
@@ -5890,7 +5922,7 @@ function _shotForm(prefillDesc, autoLine, onStore){
         const thF = document.createElement("div"); thF.className="sf-field";
         // Live ΔZ preview, shown at the right of the Target Ht label
         let dzTxt="ΔZ —", dzCol="var(--muted)";
-        const dz=_previewDZ();
+        const dz=_formDZ(fields);
         if(dz!==null){
           dzTxt = "ΔZ "+(dz>=0?"+":"")+dz.toFixed(3);
           dzCol = dz>0?"var(--accent2)":dz<0?"var(--danger)":"var(--ok)";
@@ -6113,7 +6145,7 @@ function _shotForm(prefillDesc, autoLine, onStore){
       // 4.8.19: the ΔZ preview follows every keypress, not just a field change
       const dzE=modal.querySelector(".sf-dz");
       if(dzE){
-        const dz=_previewDZ();
+        const dz=_formDZ(fields);
         if(dz!==null){
           dzE.textContent="ΔZ "+(dz>=0?"+":"")+dz.toFixed(3);
           dzE.style.color=dz>0?"var(--accent2)":dz<0?"var(--danger)":"var(--ok)";
@@ -6129,6 +6161,7 @@ function _shotForm(prefillDesc, autoLine, onStore){
       }
     }
 
+    _shotFormRefresh=()=>{ fields.ih=(occ.ih||0).toFixed(3); render(); };
     render();
   });
 }
@@ -6143,9 +6176,9 @@ function _changeIH(){
     currentPoint._hiSet = true;
     saveData();
     try{ _syncSetupStrip(); }catch(e){}
-    // Re-render any open shot form by closing and reopening
-    closeAllModals();
-    _shotForm();
+    // 4.8.36: redraw the form underneath. It was closed and reopened blank, which lost the
+    // readings and turned a two-face shot into an ordinary one
+    if(_shotFormRefresh) _shotFormRefresh();
   });
 }
 
@@ -6419,14 +6452,15 @@ function _twoFaceParse(fields,is3D,occ){
   let dist=parseFloat(fields.dist);
   if(isNaN(dist)||dist<=0) return null;
   // same corrections as a normal shot; the CSF on the horizontal part only (4.8.22)
-  if(!is3D) return {az, hd:_applyPPM(dist+prismConstant), ar};
+  const lat=parseFloat(fields.offLat)||0, vert=parseFloat(fields.offVert)||0;
+  if(!is3D) return {az, hd:_applyPPM(dist+prismConstant), ar, lat, vert:0};
   const va=parseDMS(fields.va);
   // Face 2 (reverse) zeniths read 180–360 — they are valid, not errors (4.7.25)
   if(isNaN(va)||va<0||va>=360) return null;
   const sd=_formSD(dist,va);   // null: an HD with a vertical sight (4.8.36)
   if(sd===null) return null;
   const th=parseFloat(fields.th)||0;
-  return {az, va, sd, th, ar};
+  return {az, va, sd, th, ar, lat, vert};
 }
 
 // Face 1 -> (flip prompt) -> Face 2, both through the normal shot form.
@@ -6453,7 +6487,7 @@ function _twoFaceCapture(occ,is3D){
           window._twoFaceDesc=((f2Fields&&f2Fields.desc)||"").trim()||_d1;
           if(!f2){alert("Face 2 readings were incomplete \u2014 two-face cancelled.");return;}
           _twoFaceReduce(occ,is3D,f1,f2);
-        });
+        },{offLat:f1Fields.offLat,offVert:f1Fields.offVert,th:f1Fields.th});
       });
       mk("Cancel","",close);
     });
@@ -6461,14 +6495,16 @@ function _twoFaceCapture(occ,is3D){
 }
 
 // Reduce the two captured faces: average angles (F2 corrected), report errors.
+// 4.8.36: the offsets on the Face 2 form apply. It opens with the Face 1 ones; they were ignored.
 function _twoFaceReduce(occ,is3D,f1,f2){
+  const lat=f2.lat||0, vert=is3D?(f2.vert||0):0;
   const az2corr=_f2AzCorr(f1.az,f2.az);
   const avgAz=_circMean(f1.az,az2corr);
   const collimErr=((az2corr-f1.az+540)%360-180)/2;   // signed horizontal collimation (half the face difference)
   if(!is3D){
     const avgHD=(f1.hd+f2.hd)/2;
-    const {E,N,Z}=computeShot2D(occ,avgAz,avgHD);
-    _showTwoFaceResult(avgAz,avgHD,null,null,collimErr,null,E,N,Z,occ,false);
+    const s=computeShot2D(occ,avgAz,avgHD), {E,N}=_applyLatOffset(s.E,s.N,avgAz,lat);
+    _showTwoFaceResult(avgAz,avgHD,null,null,collimErr,null,E,N,s.Z,occ,false,lat,vert);
   } else {
     // Fold any reverse-face zenith (>180) to its direct equivalent. The index
     // error is only defined when one face is direct and the other reverse.
@@ -6478,12 +6514,12 @@ function _twoFaceReduce(occ,is3D,f1,f2){
     const oneEach=(f1.va>180)!==(f2.va>180);
     const indexErr=oneEach?(f1.va+f2.va-360)/2:null;  // vertical index error
     const ih=occ.ih||0, th=f1.th||0;
-    const {E,N,Z,hd}=computeShot3D(occ,avgAz,avgSD,avgVA,ih,th,_csf());
-    _showTwoFaceResult(avgAz,avgSD,avgVA,hd,collimErr,indexErr,E,N,Z,occ,true);
+    const s=computeShot3D(occ,avgAz,avgSD,avgVA,ih,th,_csf()), {E,N}=_applyLatOffset(s.E,s.N,avgAz,lat);
+    _showTwoFaceResult(avgAz,avgSD,avgVA,s.hd,collimErr,indexErr,E,N,s.Z+vert,occ,true,lat,vert);
   }
 }
 
-function _showTwoFaceResult(avgAz,avgSD,avgVA,hd,collimErr,indexErr,E,N,Z,occ,is3D){
+function _showTwoFaceResult(avgAz,avgSD,avgVA,hd,collimErr,indexErr,E,N,Z,occ,is3D,lat,vert){
   const ptNum=pointCounter;
   const rows=[
     {lbl:"Avg Azimuth:", val:fmtBrg(avgAz)},
@@ -6493,6 +6529,8 @@ function _showTwoFaceResult(avgAz,avgSD,avgVA,hd,collimErr,indexErr,E,N,Z,occ,is
     rows.push({lbl:"Avg Vert Angle:",val:toDMS(avgVA)});
     rows.push({lbl:"Horiz Dist:",    val:(hd||0).toFixed(3)+" "+units});
   }
+  if(lat)  rows.push({lbl:"Lat Off:", val:(lat>0?"R ":"L ")+Math.abs(lat).toFixed(3)+" "+units});
+  if(vert) rows.push({lbl:"Vert Off:",val:(vert>0?"U ":"D ")+Math.abs(vert).toFixed(3)+" "+units});
   rows.push({lbl:"N:",val:N.toFixed(4)},{lbl:"E:",val:E.toFixed(4)});
   if(is3D) rows.push({lbl:"Z:",val:Z.toFixed(4)});
   rows.push({lbl:"— Instrument Errors —",val:""});
@@ -6509,6 +6547,7 @@ function _showTwoFaceResult(avgAz,avgSD,avgVA,hd,collimErr,indexErr,E,N,Z,occ,is
         // string, so unit conversion (typeof number) skipped it
         TrueAz:toDMS(avgAz), HorizDist:is3D?(hd||0):avgSD,
         ...(is3D?{SlopeDist:avgSD}:{}),
+        ...(lat||vert?{LatOffset:lat,VertOffset:vert}:{}),
         From:occ.Point, Flag:""
       };
       points.push(newPt);
@@ -6545,38 +6584,7 @@ function checkShot(){
       const rawAz=isAR?_arToAz(occ,rdg):rdg;
       if(isNaN(rawAz)){alert("Bad reading.");return}
       // 4.8.19: in 3D (slope) mode the gun gives slope distance and VA — ask for those
-      const _cs3=surveyMode==="3D"&&distMode!=="HD";
-      const _getHD=cb=>{
-        if(!_cs3){
-          calculatorInput(`Measured HD to #${knownPt.Point} (${units}):`,"",s=>{
-            if(!s)return; const v=parseFloat(s);
-            if(isNaN(v)||v<=0){alert("Bad distance.");return}
-            // same corrections as a regular shot. 4.8.36: a 3D shot puts the prism constant on
-            // the line of sight, so only part of it reaches the HD — that takes the VA
-            if(surveyMode!=="3D"||!prismConstant){cb(_applyPPM(v+prismConstant));return}
-            calculatorInput("Vertical angle VA (DDD.MMSS, 90 = level):","90.0000",vs=>{
-              if(!vs)return; const va=parseDMS(vs);
-              if(isNaN(va)||va<0||va>=360){alert("Bad vertical angle (VA).");return}
-              const sd=_formSD(v,va);
-              if(sd===null){alert(_VERT_HD_MSG);return}
-              cb(sd*Math.abs(Math.sin(va*Math.PI/180))*_csf());
-            });
-          });
-          return;
-        }
-        calculatorInput(`Slope distance to #${knownPt.Point} (${units}):`,"",s=>{
-          if(!s)return; let sd=parseFloat(s);
-          if(isNaN(sd)||sd<=0){alert("Bad distance.");return}
-          calculatorInput("Vertical angle VA (DDD.MMSS, 90 = level):","90.0000",vs=>{
-            if(!vs)return; let va=parseDMS(vs);
-            if(isNaN(va)||va<=0||va>=360){alert("Bad vertical angle (VA).");return}
-            if(va>180)va=360-va;
-            sd=_applyPPM(sd+prismConstant);
-            cb(sd*Math.sin(va*Math.PI/180));
-          });
-        });
-      };
-      _getHD(measHD=>{
+      _askMeasHD(`Measured HD to #${knownPt.Point} (${units}):`,`Slope distance to #${knownPt.Point} (${units}):`,measHD=>{
         // Compute measured position
         const trueAz=((rawAz%360)+360)%360;
         const measE=occ.Easting  + measHD*Math.sin(trueAz*Math.PI/180);
@@ -6919,36 +6927,13 @@ function _stlMeasure(geom){
   // 4.8.20: angle-right mode reads the angle from the backsight (it was taken
   // as an azimuth); 3D slope mode reads slope distance + VA (it asked for HD)
   const bsAz=hzMode==="ar"?_bsAzimuth(occ):NaN, isAR=!isNaN(bsAz);
-  const s3=surveyMode==="3D"&&distMode!=="HD";
   calculatorInput(isAR?"Angle right to rodman, backsight "+_bsLabel(occ)+" (DDD.MMSS):":"Instrument reading to rodman (DDD.MMSS):",_lastStlAz,azStr=>{
     if(!azStr)return;
     const raw=parseDMS(azStr);
     if(isNaN(raw)){alert("Bad angle.");return;}
     _lastStlAz=azStr; // the reading, for Measure Again
     const trueAz=(((isAR?raw+bsAz:raw)%360)+360)%360;
-    if(!s3){
-      calculatorInput("Horiz Distance to rodman ("+units+"):","",distStr=>{
-        if(!distStr)return;
-        let hd=parseFloat(distStr);
-        if(isNaN(hd)||hd<=0){alert("Bad distance.");return;}
-        hd=_applyPPM(hd+prismConstant); // same corrections as a shot (4.7.25)
-        _stlCompute(geom,trueAz,hd);
-      });
-      return;
-    }
-    calculatorInput("Slope distance to rodman ("+units+"):","",sdStr=>{
-      if(!sdStr)return;
-      let sd=parseFloat(sdStr);
-      if(isNaN(sd)||sd<=0){alert("Bad distance.");return;}
-      calculatorInput("Vertical angle VA (DDD.MMSS, 90 = level):","90.0000",vaStr=>{
-        if(!vaStr)return;
-        let va=parseDMS(vaStr);
-        if(isNaN(va)||va<=0||va>=360){alert("Bad vertical angle (VA).");return;}
-        if(va>180)va=360-va;
-        sd=_applyPPM(sd+prismConstant);
-        _stlCompute(geom,trueAz,sd*Math.sin(va*Math.PI/180));
-      });
-    });
+    _askMeasHD("Horiz Distance to rodman ("+units+"):","Slope distance to rodman ("+units+"):",hd=>_stlCompute(geom,trueAz,hd));
   });
 }
 
@@ -7321,16 +7306,31 @@ function _pointDetail(p){
         mk("Re-enter Raw Reading (recompute coords)","accent",()=>{
           // 4.8.6: an angle-right shot is re-entered as an angle right, from the backsight azimuth it used
           const _isAR=p.HzMode==="AR"&&typeof p.BSAz==="number";
-          calculatorInput((_isAR?"Angle right":"Inst reading")+" (DDD.MMSS) [was "+p.InstReading+"]:",p.InstReading,newAz=>{
+          const occ=points.find(pt=>pt.Point===p.From)||currentPoint;
+          if(!occ){alert("Original occupation not found.");return;}
+          // 4.8.36: the shot can have been turned after it was read — its chain was rotated, or
+          // Correct Shot changed it. The reading no longer gives its azimuth, and taking it as
+          // offered swung the point back. Such a shot is offered by the line it is on now.
+          const _ref=_isAR?p.BSAz:0, _rd0=_anyAz(p.InstReading), _az0=_anyAz(p.TrueAz);
+          const _turned=!isNaN(_az0)&&!isNaN(_rd0)&&!_sameAz(_az0,_ref+_rd0,1.01);   // TrueAz is kept to the second
+          const _line=_turned?_shotLine(occ,p):null;
+          const _brg=!_isAR&&(_turned||!isNaN(parseQuadrant(String(p.InstReading))));   // N/S…E/W readings were refused
+          const _def=_turned?(((_line.az-_ref)%360)+360)%360:_rd0;
+          const _defStr=_brg?toDMS(_def):_turned?_toDDMMSS(_def):p.InstReading;
+          (_brg?bearingInput:calculatorInput)(
+            _turned?(_isAR?"Angle right now "+toDMS(_def):"Azimuth now "+fmtBrg(_def))+" — turned since it was read as "+p.InstReading+":"
+                   :(_isAR?"Angle right":"Inst reading")+" (DDD.MMSS) [was "+p.InstReading+"]:",
+            _defStr,newAz=>{
             if(!newAz)return;
-            const _rdg=parseDMS(newAz);
+            const _typed=_anyAz(newAz), _same=_sameAz(_typed,_anyAz(_defStr),0.001);   // left as offered
+            const _rdg=_same?_def:_typed;
             const rawAz=_isAR?(Math.abs(_rdg)>=360?NaN:(((p.BSAz+_rdg)%360)+360)%360):_rdg;
             if(isNaN(rawAz)){alert(_isAR?"Bad angle":"Bad azimuth");return;}
             const trueAz=((rawAz%360)+360)%360;
-            const oldHD=String(p.HorizDist||"0");
+            const oldHD=_turned?_line.hd.toFixed(3):String(p.HorizDist||"0");
             calculatorInput("Horiz Distance [was "+oldHD+"]:",oldHD,newDist=>{
               if(!newDist)return;
-              const hd=parseFloat(newDist);
+              const hd=_turned&&newDist===oldHD?_line.hd:parseFloat(newDist);
               if(isNaN(hd)||hd<=0){alert("Bad distance");return;}
 
               // 3D fields — only prompt if point has 3D data
@@ -7361,9 +7361,6 @@ function _pointDetail(p){
               }
 
               _do3D(d3=>{
-              const occ=points.find(pt=>pt.Point===p.From)||currentPoint;
-              if(!occ){alert("Original occupation not found.");return;}
-
               // Helper: parse DMS symbol or numeric format — must be defined FIRST
               function _parseAnyAz(s){
                 if(!s) return NaN;
@@ -7378,11 +7375,13 @@ function _pointDetail(p){
               // dropped, so accepting every value unchanged moved the point
               const {E:newE,N:newN}=_applyLatOffset(
                 occ.Easting  + hd*Math.sin(trueAz*Math.PI/180),
-                occ.Northing + hd*Math.cos(trueAz*Math.PI/180), trueAz, parseFloat(p.LatOffset)||0);
+                occ.Northing + hd*Math.cos(trueAz*Math.PI/180), trueAz, _turned?_line.lat:parseFloat(p.LatOffset)||0);
               const dE=newE-oldE, dN=newN-oldN;
 
               // Capture old azimuth BEFORE mutating p
-              const _oldTrueAzDeg=_parseAnyAz(p.TrueAz);
+              // 4.8.36: from the reading, not TrueAz — that is rounded to the second, and the
+              // rounding turned the chain when nothing had changed
+              const _oldTrueAzDeg=isNaN(_def)?_parseAnyAz(p.TrueAz):_ref+_def;
               const deltaAz=trueAz-_oldTrueAzDeg;
 
               // Find downstream chain
@@ -7411,8 +7410,7 @@ function _pointDetail(p){
               // Apply p correction function (called after user chooses)
               function _applyCorrection(){
                 _takeSnapshot("Edit Pt #"+p.Point);
-                p.InstReading=newAz;
-                p.RawAz=toDMS(rawAz);
+                if(!_same){ p.InstReading=_brg?(bearingMode==="quad"?toQuadrant(_rdg):_toDDMMSS(_rdg)):newAz; p.RawAz=toDMS(rawAz); }
                 p.TrueAz=toDMS(trueAz);
                 p.HorizDist=hd;
                 p.Easting=newE;
@@ -7767,16 +7765,23 @@ function _editPointCoords(pt){
 // downstream point is replayed from its own measured vector relative to its
 // (now corrected) occupied station, so the traverse geometry is preserved.
 function _correctShot(pt,S){
-  const curAz=azimuth(S,pt), curDist=dist2D(S,pt);
+  // 4.8.36: the prompts are for the sight, and the shot's offsets go back on after it. A value
+  // left as offered keeps its full precision, so changing nothing moves nothing.
+  const line=_shotLine(S,pt), curAz=line.az, curDist=line.hd;
   const do3D = surveyMode==="3D" && !pt.noZ;
-  bearingInput(`Corrected azimuth from #${S.Point}:`, _toDDMMSS(curAz), azStr=>{
+  const vert=do3D?(parseFloat(pt.VertOffset)||0):0, off=line.lat||vert?", before offsets":"";
+  const keep=(str,def,val)=>str===def?val:parseFloat(str);
+  const azDef=_toDDMMSS(curAz);
+  bearingInput(`Corrected azimuth from #${S.Point}${off}:`, azDef, azStr=>{
     if(azStr===null)return;
-    const az=parseBrg(azStr); if(isNaN(az)){alert("Bad azimuth — use DDD.MMSS.");return;}
-    calculatorInput(`Corrected horiz dist from #${S.Point} (${units}) [${curDist.toFixed(3)}]:`, curDist.toFixed(3), dStr=>{
+    let az=parseBrg(azStr); if(isNaN(az)){alert("Bad azimuth — use DDD.MMSS.");return;}
+    const azKept=_sameAz(az,parseDMS(azDef),0.001); if(azKept) az=curAz;
+    const dDef=curDist.toFixed(3);
+    calculatorInput(`Corrected horiz dist from #${S.Point}${off} (${units}) [${dDef}]:`, dDef, dStr=>{
       if(dStr===null)return;
-      const d=parseFloat(dStr); if(isNaN(d)||d<0){alert("Bad distance.");return;}
+      const d=keep(dStr,dDef,curDist); if(isNaN(d)||d<0){alert("Bad distance.");return;}
       const r=((az%360)+360)%360*Math.PI/180;
-      const newE=S.Easting+d*Math.sin(r), newN=S.Northing+d*Math.cos(r);
+      const {E:newE,N:newN}=_applyLatOffset(S.Easting+d*Math.sin(r),S.Northing+d*Math.cos(r),((az%360)+360)%360,line.lat);
 
       // Stage 2 (3D only): re-enter zenith angle and recompute elevation using
       // the stored instrument/target heights. 90 = level, <90 = uphill.
@@ -7789,6 +7794,10 @@ function _correctShot(pt,S){
           const old0={E:pt.Easting,N:pt.Northing,Z:pt.Elevation};
           pt.Easting=newE; pt.Northing=newN; pt.Elevation=newZ;
           pt.TrueAz=toDMS(((az%360)+360)%360); pt.HorizDist=d;
+          if(!azKept&&pt.InstReading){   // 4.8.36: the reading follows, or Re-enter Raw Reading would undo this
+            const ar=pt.HzMode==="AR"&&typeof pt.BSAz==="number";
+            pt.InstReading=_toDDMMSS(ar?az-pt.BSAz:az); pt.RawAz=pt.TrueAz;
+          }
           if(do3D && za!=null){
             const zr=za*Math.PI/180;
             pt.ZenithAngle=_toDDMMSS(za);
@@ -7824,19 +7833,20 @@ function _correctShot(pt,S){
         const ihDef=(parseFloat(pt.IH)||0).toFixed(3), thDef=(parseFloat(pt.TH)||0).toFixed(3);
         calculatorInput(`Instrument height IH (${units}) [${ihDef}]:`, ihDef, ihStr=>{
           if(ihStr===null)return;
-          const ihv=parseFloat(ihStr); if(isNaN(ihv)){alert("Bad IH.");return;}
+          const ihv=keep(ihStr,ihDef,parseFloat(pt.IH)||0); if(isNaN(ihv)){alert("Bad IH.");return;}
           calculatorInput(`Target height TH (${units}) [${thDef}]:`, thDef, thStr=>{
             if(thStr===null)return;
-            const thv=parseFloat(thStr); if(isNaN(thv)){alert("Bad TH.");return;}
-            const dVcur=pt.Elevation - S.Elevation - ihv + thv;
-            const zaDef=pt.ZenithAngle || _toDDMMSS(Math.atan2(curDist/_csf(), dVcur)*180/Math.PI);
+            const thv=keep(thStr,thDef,parseFloat(pt.TH)||0); if(isNaN(thv)){alert("Bad TH.");return;}
+            const dVcur=pt.Elevation - S.Elevation - ihv + thv - vert;
+            const zaCur=Math.atan2(curDist/_csf(), dVcur)*180/Math.PI;
+            const zaDef=pt.ZenithAngle || _toDDMMSS(zaCur);
             calculatorInput(`Corrected vertical angle VA (DDD.MMSS, 90=level) [${zaDef}]:`, zaDef, zStr=>{
               if(zStr===null)return;
-              let za=parseDMS(zStr); if(isNaN(za)||za<=0||za>=360||za===180){alert("Bad vertical angle (VA).");return;}
+              let za=!pt.ZenithAngle&&zStr===zaDef?zaCur:parseDMS(zStr); if(isNaN(za)||za<=0||za>=360||za===180){alert("Bad vertical angle (VA).");return;}
               if(za>180) za=360-za;   // 4.8.24: reverse-face reading, folded like every other shot form
               // 4.8.24: the vertical comes from the GROUND horizontal distance — d is
               // on the grid (× CSF), which scaled the elevation difference by the CSF
-              const newZ = S.Elevation + ihv - thv + (d/_csf())/Math.tan(za*Math.PI/180);
+              const newZ = S.Elevation + ihv - thv + (d/_csf())/Math.tan(za*Math.PI/180) + vert;
               proceed(newZ, za, ihv, thv);
             });
           });
@@ -19758,6 +19768,7 @@ const HELP_TOPICS = [
 <li><strong>2D:</strong> azimuth + horizontal distance for each face</li>
 <li><strong>3D:</strong> azimuth + vertical angle + slope distance for each face</li>
 </ul>
+<p>Offsets typed on Face 1 carry over to the Face 2 form. The ones showing on Face 2 are used.</p>
 <p>Face 2 readings are brought back to Face 1 automatically — works whether your instrument shows the plunged azimuth (+180°) or auto-corrects.</p>
 <h3>Error Report</h3>
 <p>The result shows the averaged shot plus your instrument's <strong>collimation error</strong> and (3D) <strong>vertical index error</strong>, in arc-seconds. Store the point or discard.</p>
@@ -20039,7 +20050,7 @@ const HELP_TOPICS = [
     body:`<h3>Stake to Line or Arc</h3>
 <p>Tap <strong>Stake → Stake Line / Arc</strong>, then <strong>tap any drawn line or arc</strong> on the plot to select it — no need to pick endpoints. The chosen geometry highlights in blue.</p>
 <h3>Take a Shot</h3>
-<p>Shoot the rodman, then enter the reading — the angle right from the backsight in angle-right mode, the azimuth otherwise — and the distance (slope distance and Vertical Angle (VA) in 3D slope mode). The corrections are reported from the instrument operator's perspective.</p>
+<p>Shoot the rodman, then enter the reading — the angle right from the backsight in angle-right mode, the azimuth otherwise — and the distance (slope distance and Vertical Angle (VA) in 3D slope mode; in 3D HD mode the VA is asked for only when a prism constant is set). The corrections are reported from the instrument operator's perspective.</p>
 <h3>Design Offset</h3>
 <p>Tap <strong>Set Offset</strong> to stake parallel to the line (right or left) or the arc (outside or inside), e.g. 10 ft outside. Every rod shot then reports the moves onto the offset.</p>
 <h3>Line Results</h3>
@@ -20071,7 +20082,7 @@ const HELP_TOPICS = [
 <h3>Edit Coords / Desc</h3>
 <p>Edit any computed value directly.</p>
 <h3>Re-enter Raw Reading</h3>
-<p>Correct the instrument reading, distance, and in 3D mode: slope distance, zenith angle, HI, and TH. The app recomputes the point position from the original occupation and keeps the shot's lateral and vertical offsets. A shot taken as an angle right is re-entered as an angle right, turned from the backsight azimuth it was shot with.</p>
+<p>Correct the instrument reading, distance, and in 3D mode: slope distance, zenith angle, HI, and TH. The app recomputes the point position from the original occupation and keeps the shot's lateral and vertical offsets. A shot taken as an angle right is re-entered as an angle right, turned from the backsight azimuth it was shot with. If the shot has been turned since it was read (its chain was rotated), you are offered its azimuth now instead of the old reading.</p>
 <p>If downstream points exist (points shot from this point or its children), you're offered to <strong>Rotate & Recompute Chain</strong> — applies the azimuth delta to every downstream shot and recomputes positions and elevations recursively.</p>
 <div class="tip">This is the field fix for a bad backsight or wrong instrument reading.</div>`},
 

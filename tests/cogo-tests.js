@@ -909,7 +909,7 @@ console.log('— 4.8.36: offsets on re-entry, vertical HD, ΔZ preview, Check Sh
   r=FORM({dist:'HD'},{dist:'100',va:'0.0000'});
   t('ΔZ preview: no number for an HD straight up', r.live==='ΔZ —'&&r.drawn==='ΔZ —', r);
   r=FORM({},{dist:'100',va:'60.0000',offVert:'2'},'function(){}');
-  t('ΔZ preview: a two-face shot stores no offset, so none is shown', r.live==='ΔZ +50.000'&&r.drawn==='ΔZ +50.000', r);
+  t('ΔZ preview: a two-face form counts its vertical offset too', r.live==='ΔZ +52.000'&&r.drawn==='ΔZ +52.000', r);
 
   // ── Check Shot against a point stored from the same reading ──
   const CHECK=(job,f)=>J(a,`(function(){${JOB(Object.assign({},job,{ans:[['Known Point','2'],['Instrument reading','0.0000'],['Measured HD|Slope distance',f.dist],['Vertical angle',f.va]]}))}
@@ -927,6 +927,105 @@ console.log('— 4.8.36: offsets on re-entry, vertical HD, ΔZ preview, Check Sh
   t('… 2D unchanged', zero(r)&&!r.ask.some(x=>/Vertical angle/.test(x)), r);
   r=CHECK({prism:0.1},{dist:'100',va:'30.0000'});
   t('… 3D slope distance unchanged', zero(r), r);
+
+  // ── Correct Shot: offsets kept, and the record still reads back ──
+  // CORRECT runs the tool on #2 with the answers in job.ans, then again: follow-up code sees the result as `mid`
+  const CORRECT=(job,shot,extra='',after='')=>J(a,`(function(){${JOB(job)}${SHOOT(shot)}${extra}
+    const before=${PT(2)};window.__res=[];_correctShot(points.find(p=>p.Point===2),points[0]);
+    const mid=${PT(2)};ans.length=0;${after}const p=points.find(q=>q.Point===2);
+    return JSON.stringify({before,mid,after:${PT(2)},off:[p.LatOffset,p.VertOffset],rec:[p.InstReading,p.RawAz,p.TrueAz,p.HorizDist],ask:window.__ask,al:window.__al});})()`);
+  const REDO='_pointDetail(points.find(p=>p.Point===2));window.__tap(/Re-enter Raw Reading/);';
+  for(const [name,job,shot] of [
+    ['3 right / 2 up, level',{},{offLat:'3',offVert:'2'}],
+    ['left / down, prism, PPM, CSF',{prism:-0.098,ppm:12.5,csf:0.9998},{az:'123.4530',va:'78.3015',dist:'412.377',offLat:'-2.5',offVert:'-1.25'}],
+    ['HD, reverse face',{dist:'HD',prism:-0.098},{az:'301.1005',va:'262.4500',dist:'88.41',offLat:'1.2',offVert:'0.4'}],
+    ['angle right',{hz:'ar'},{az:'95.3000',va:'85.0000',offLat:'3',offVert:'2'}],
+    ['2D',{mode:'2D'},{az:'210.3000',dist:'75.25',offLat:'-4'}],
+    ['no offsets, 1 mile out',{},{az:'33.1217',va:'88.1530',dist:'5280.377'}]]){
+    r=CORRECT(job,shot,'',REDO);
+    t('Correct Shot with nothing changed stays put: '+name, same(r.mid,r.before,1e-8), r);
+    t('… and so does Re-enter Raw Reading after it', same(r.after,r.before,1e-8)&&!r.al.length, r);
+  }
+  r=CORRECT({ans:[['Corrected azimuth','90.0000']]},{offLat:'3',offVert:'2'});
+  t('Correct Shot 0° → 90°: the offsets turn with the sight', same(r.mid,[10100,9997,102]), r);
+  r=CORRECT({ans:[['Corrected horiz dist','200']]},{offLat:'3',offVert:'2'});
+  t('Correct Shot 100 → 200 ft: the offsets stay the same size', same(r.mid,[10003,10200,102])&&near(r.rec[3],200,1e-9), r);
+  r=CORRECT({ans:[['Corrected azimuth','10.0000']]},{},'',REDO);
+  t('re-entry does not undo an azimuth set by Correct Shot', same(r.after,r.mid)&&near(r.mid[0],10000+100*Math.sin(Math.PI/18),1e-9), r);
+  r=CORRECT({hz:'ar',ans:[['Corrected azimuth','280.0000']]},{az:'95.3000',offLat:'3'},'',REDO);
+  t('… angle right: the reading follows too (100° from the 180° backsight)', same(r.after,r.mid)&&r.rec[0]==='100.0000', r);
+  r=REENTER({},{offLat:'3',offVert:'2'},'Object.assign(points.find(p=>p.Point===2),{TrueAz:"1°43\'06\\"",HorizDist:100.045,SlopeDist:100.045});');
+  t('a record left by the old Correct Shot does not get its offset twice', same(r.after,r.before,1e-8), r);
+
+  r=REENTER({hz:'ar'},{az:'95.3000'},'Object.assign(points.find(p=>p.Point===2),{TrueAz:"280°00\'00\\"",Easting:10000+100*Math.sin(280*Math.PI/180),Northing:10000+100*Math.cos(280*Math.PI/180)});');
+  t('an angle-right shot corrected by the old Correct Shot stays where it was put', same(r.after,r.before,1e-8), r);
+  r=REENTER({hz:'ar'},{az:'95.3000'},'points[1].Easting=10007;points.find(p=>p.Point===2).BSAz=azimuth(points[0],points[1]);{const p=points.find(q=>q.Point===2),z=p.BSAz+95.5;p.TrueAz=toDMS(z);p.Easting=10000+100*Math.sin(z*Math.PI/180);p.Northing=10000+100*Math.cos(z*Math.PI/180);}'+KID.replace('10013','15013').replace('10120','15120'),CHAIN('/Rotate/'));
+  t('a chain is not turned by the rounding of a backsight azimuth', same(r.kid,r.kid0,1e-8)&&same(r.after,r.before,1e-8), r);
+
+  // ── A shot turned with its chain keeps its direction on re-entry ──
+  const TURNED=(answers)=>J(a,`(function(){${JOB()}${SHOOT({})}currentPoint=points.find(p=>p.Point===2);currentPoint.ih=5;
+    _processShot(${F({pt:'3',az:'45.0000'})},true,5,currentPoint);ans.push(["Inst reading","90.0000"]);window.__res=[];
+    ${REDO}window.__res[0].b.find(b=>/Rotate/.test(b.txt)).fn();const turned=${PT(3)};ans.length=0;ans.push(...${JSON.stringify(answers)});window.__ask=[];
+    _pointDetail(points.find(p=>p.Point===3));window.__tap(/Re-enter Raw Reading/);const p=points.find(q=>q.Point===3);
+    return JSON.stringify({turned,after:${PT(3)},rec:[p.InstReading,p.TrueAz],ask:window.__ask[0],al:window.__al});})()`);
+  const c45=100*Math.SQRT1_2;
+  r=TURNED([]);
+  t('a shot turned 90° with its chain stays put when re-entered unchanged', same(r.turned,[10100+c45,10000-c45,100],1e-6)&&same(r.after,r.turned,1e-8)&&r.rec[0]==='45.0000', r);
+  t('… the prompt offers its azimuth now, and says so', /^Azimuth now 135°00'00"/.test(r.ask)&&/read as 45\.0000/.test(r.ask), r.ask);
+  r=TURNED([['Azimuth now','136.0000']]);
+  t('… a new azimuth is taken as typed', near(r.after[0],10100+100*Math.sin(136*Math.PI/180),1e-6)&&r.rec[1]==='136°00\'00"', r);
+
+  // ── Readings typed as quadrant bearings ──
+  for(const mode of ['quad','az']){
+    const Q=(ans)=>J(a,`(function(){${JOB({ans})}bearingMode="quad";const f=${F({offLat:'3'})};f.az=fmtBrg(135.504166);f._azDec=135.504166;_processShot(f,true,5,currentPoint);
+      bearingMode="${mode}";const before=${PT(2)};${REDO}const p=points.find(q=>q.Point===2);bearingMode="az";
+      return JSON.stringify({before,after:${PT(2)},ir:p.InstReading,al:window.__al});})()`);
+    r=Q([]);
+    t('quadrant reading re-entered unchanged, '+(mode==='quad'?'quadrant':'azimuth')+' display', same(r.after,r.before,1e-3)&&r.ir==='S44°29\'45"E'&&!r.al.length, r);
+    r=Q([['Inst reading',mode==='quad'?'N45.0000E':'45.0000']]);
+    t('… and corrected to 45°', near(r.after[0],10000+c45+3*Math.SQRT1_2,1e-9)&&near(r.after[1],10000+c45-3*Math.SQRT1_2,1e-9)&&!r.al.length, r);
+  }
+
+  // ── Two-Face Shot stores its offsets ──
+  const TWOFACE=(job,f1,f2)=>J(a,`(function(){${JOB(job)}const o=currentPoint,d=surveyMode==="3D";window._twoFaceDesc="TF";
+    _twoFaceReduce(o,d,_twoFaceParse(${F(f1)},d,o),_twoFaceParse(${F(f2)},d,o));const rows=window.__res[0].rows;window.__res[0].b[0].fn();
+    const p=points.find(q=>q.Point===2);return JSON.stringify({p:${PT(2)},off:[p.LatOffset,p.VertOffset],rows});})()`);
+  r=TWOFACE({},{offLat:'3',offVert:'2'},{az:'180.0000',va:'270.0000',offLat:'3',offVert:'2'});
+  t('two-face shot, 3 right / 2 up: stored where a single shot would be', same(r.p,[10003,10100,102])&&r.off[0]===3&&r.off[1]===2&&r.rows.includes('Lat Off: R 3.000 ft')&&r.rows.includes('Vert Off: U 2.000 ft'), r);
+  r=TWOFACE({mode:'2D'},{az:'90.0000',offLat:'-3'},{az:'270.0000',offLat:'-3'});
+  t('… 2D, 3 left', same(r.p,[10100,10003,100])&&r.off[0]===-3, r);
+  r=TWOFACE({},{},{az:'180.0000',va:'270.0000'});
+  t('… without offsets nothing is added to the record', same(r.p,[10000,10100,100])&&r.off[0]==null&&r.off[1]==null, r);
+
+  // The two forms themselves: Face 2 opens with the Face 1 offsets and TH, and a new HI keeps what was typed
+  r=J(a,`(function(){${JOB()}_twoFaceCapture(currentPoint,true);
+    const val=lbl=>window.__all(window.__m).find(x=>(x._h||"").includes(lbl)&&x.children.length).children[0];
+    const key=s=>{const pad=window.__all(window.__m).find(x=>x.className==="sf-numpad");for(const ch of s)pad.children.find(b=>b.textContent===ch).onclick();};
+    const put=(lbl,v)=>{val(lbl).onclick();key(v);};
+    const form=window.__m;put("Azimuth","0.0000");put("Dist ("+units+")","100");put("Vertical Angle (VA)","90.0000");put("Target Ht","6.5");
+    window.__tap(/^Offsets/);put("Lat Offset","3");put("Vert Offset","2");
+    ans.push(["Instrument Height IH","5.5"]);_changeIH();
+    const kept=window.__m===form&&val("Dist ("+units+")").textContent==="100"&&val("Lat Offset").textContent==="3";
+    window.__tap(/STORE SHOT/);window.__tap(/Take Face 2/);
+    const f2=["Lat Offset","Vert Offset","Target Ht"].map(l=>val(l).textContent);
+    put("Azimuth","180.0000");put("Dist ("+units+")","100");put("Vertical Angle (VA)","270.0000");window.__tap(/STORE SHOT/);
+    const x=window.__res.slice(-1)[0];if(x)x.b[0].fn();
+    return JSON.stringify({kept,f2,t:x&&x.t,n:points.length,p:${PT(2)},al:window.__al});})()`);
+  t('two-face form: a new HI keeps the readings and the two-face shot', r.kept===true&&r.t==='Two-Face Result'&&r.n===3, r);
+  t('… Face 2 opens with the Face 1 offsets and target height', JSON.stringify(r.f2)==='["3","2","6.5"]', r);
+  t('… stored with the new HI and the offsets', same(r.p,[10003,10100,100+5.5-6.5+2]), r);
+
+  // ── Stake to Line: same distance reduction as a stored shot ──
+  const STAKE=(job,f)=>J(a,`(function(){${JOB(Object.assign({},job,{ans:[['reading to rodman',f.az||'0.0000'],['to rodman \\(',f.dist],['Vertical angle',f.va]]}))}
+    ${SHOOT(f)}const c0=_stlCompute;let hd=null;_stlCompute=(g,az,d)=>{hd=d};window.__ask=[];_stlMeasure({kind:"line",pA:points[0],pB:points[1]});_stlCompute=c0;
+    return JSON.stringify({hd,stored:points.find(p=>p.Point===2)?points.find(p=>p.Point===2).HorizDist:null,ask:window.__ask,al:window.__al});})()`);
+  r=STAKE({dist:'HD',prism:0.1},{dist:'100',va:'30.0000'});
+  t('Stake to Line, HD 100 at 30° with a +0.100 prism: 100.050, as stored', near(r.hd,100.05,1e-9)&&near(r.hd,r.stored,1e-9), r);
+  for(const [name,job,f] of [['no prism constant: no extra question',{dist:'HD'},{dist:'100',va:'30.0000'}],['2D',{mode:'2D',prism:0.1},{dist:'100'}]]){
+    r=STAKE(job,f); t('… '+name, near(r.hd,r.stored,1e-9)&&!r.ask.some(x=>/Vertical angle/.test(x)), r);
+  }
+  r=STAKE({prism:0.1,csf:0.9998,ppm:20},{dist:'100',va:'30.0000'});
+  t('… 3D slope distance unchanged', near(r.hd,r.stored,1e-9)&&r.ask.some(x=>/Slope distance/.test(x)), r);
 
   // ── Azimuth + distance resection needs two controls ──
   const RESECT=(b,az2,d2,more='')=>J(a,`(function(){${JOB({mode:'2D',ans:[['Known Point 1','1'],['Known Point 2',b],['Azimuth to #1:','0.0000'],['Azimuth to',az2],['to #1 ','100'],['Horizontal Dist',d2]]})}
