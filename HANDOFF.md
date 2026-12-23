@@ -8,10 +8,11 @@ When Michael says "Check HANDOFF.md", start here.
 
 ## How we work
 
-1. Work happens on a branch, never directly on main, unless Michael approves a push to main.
+0. **Michael, 2026-12-22: "Id rather you both just fix things and push to main. Your messages should end in a handoff text to prompt gpt."** This is his standing, explicit approval (the one `CLAUDE.md` and `AGENTS.md` ask for) for either AI to release bug fixes to main without asking each time. It covers fixing what a review finds. New features, removals and changes to how the app behaves by design still need his yes. Every release still needs all of this: work on a branch, every required test passing, new checks that fail on the previous version, green GitHub Actions on the branch, then a fast-forward of main (never a force push), then the log entry. End each final message to Michael with a ready-to-paste prompt for the other AI.
+1. Work happens on a branch, then main is fast-forwarded to it.
 2. When your work is ready, add a log entry below (newest first) and set "Current state" to match.
 3. The other AI reviews the branch: it reads the whole diff, checks the math, and runs every test.
-4. Michael approves, and the reviewer fast-forwards main. Cloudflare Pages deploys main to app.chainlinksurvey.com.
+4. The AI that made the fix fast-forwards main (rule 0). The other AI reviews what is live, then fixes and releases whatever it finds. Cloudflare Pages deploys main to app.chainlinksurvey.com.
 5. **Every log entry must carry proof, not just a description:**
    - the commit hash(es), and the files changed with line counts (`git show --stat <hash>`);
    - for app code, the exact before and after lines (a short diff, or the function name plus `git show <hash> -- index.html`);
@@ -22,7 +23,7 @@ When Michael says "Check HANDOFF.md", start here.
 ## Michael's rules
 
 - Answer first and keep it concise. Explain findings in plain English: Michael is a surveyor and vibe coder, not a software developer.
-- Nothing is built without his explicit direction. Report findings, then ask.
+- Bug fixes: just fix them and release (rule 0 above). Anything else is built only at his explicit direction: report, then ask.
 - Read anchors from the live file, never from memory. Dry-run anchor counts before patching.
 - Bump the version for every app change, in all three places: `APP_VERSION`, `<meta name="application-name" content="ChainLink-vX.Y.Z">` and `<title>`. A notes-only commit (this file) does not bump the version.
 - Every harness must pass before anything ships:
@@ -33,13 +34,13 @@ When Michael says "Check HANDOFF.md", start here.
 
 ## Current state (2026-12-22)
 
-- **Live** v4.8.37 on main at `02bf0d1` (app `5b60e06`). Pushed by ChatGPT at Michael's direction before Claude's review. Claude's verdict afterwards: keep it live, but it needs a follow-up. The findings are in the log below.
-- **v4.8.39 reviewed by Claude, 2026-12-22: HOLD for two small fixes.** Branch `fix/v4.8.39-shot-corrections`, app and tests at `96d7b27`. All seven findings from `40f82d7` are fixed and the math is right. Two things that work in live v4.8.37 got worse: correcting a shot in a job an older version rotated, and repairing a shot saved with an impossible VA. See the top log entry. It includes v4.8.38 (`2348e5c`); do not ship .38 separately. Main remains at `02bf0d1`. No release approval.
+- **Live** v4.8.40 on main, app and tests at `bfc3d2d` plus this notes commit. It includes v4.8.38 (`2348e5c`) and v4.8.39 (`96d7b27`), which were never released separately. The previous live version was v4.8.37, main `02bf0d1`.
+- **Next: ChatGPT reviews v4.8.40** as it is live, fixes what it finds as v4.8.41 and releases it under rule 0. The known small items are listed in the v4.8.40 log entry.
 - **Decision, 2026-12-22:** angle right and stored backsights stay in the app. Michael considered removing them ("the orientation should be done by the instrument operator") and then chose "Keep AR and backsight". Do not remove them.
 - **Separate and unmerged** v4.8.35 on `fix/v4.8.35-field-reliability`, app and tests at `ba91549` based on `f91b7d4`. Still needs Claude's own review, integration with updated main, a fresh version number and Michael's approval. In a trial merge with v4.8.38 the only conflicts in `index.html` were the three version lines; the merged app was not tested. No work on that branch in this release.
 - **Product audit** on `review/v4.8.33-product-audit` at `2676f90`: its remaining ideas are now under "Where the app is going" below, so Michael can delete that branch. Do not merge it.
 - **Merged branches** Michael can delete
-  `fix/v4.8.37-shot-corrections`, `fix/v4.8.36-field-math`, `fix/v4.8.34-deed-fit-preview`, `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
+  `fix/v4.8.40-old-jobs`, `fix/v4.8.39-shot-corrections`, `fix/v4.8.38-shot-records`, `fix/v4.8.37-shot-corrections`, `fix/v4.8.36-field-math`, `fix/v4.8.34-deed-fit-preview`, `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
 
 ## Where the app is going
 
@@ -55,8 +56,8 @@ Ideas carried over from the GPT product audit. None is approved, and Claude has 
 
 ## Waiting on Michael
 
-- **v4.8.39** — Claude's review says hold. Michael decides whether the two findings get fixed first (recommended) or it ships as it is. No merge without his word. On Android try the shifted station and rod-height examples in the review below, then undo a shot after canceling a job rotation.
-- **v4.8.38 Android check:** in a scratch job, shoot SD 100 at VA 80°, change the station's elevation from 100 to 105 with Edit Coordinates, then Re-enter Raw Reading on the shot. It should ask; "Use the readings" gives Z 122.365 and "Leave it there" gives 117.365.
+- **v4.8.40 Android check:** open an older job that was rotated, tap a shot, Re-enter Raw Reading. It should say "Same distance, turned" and "Job was rotated — keep the point" should leave the coordinates alone. Also try the shifted station and rod-height examples in the v4.8.38 review below, then undo a shot after canceling a job rotation.
+- **Station elevation check:** in a scratch job, shoot SD 100 at VA 80°, change the station's elevation from 100 to 105 with Edit Coordinates, then Re-enter Raw Reading on the shot. It should ask; "Use the readings" gives Z 122.365 and "Leave it there" gives 117.365.
 - **v4.8.37 Android check** — in a scratch job, re-enter SD 100 → 120 at VA 60°, right 3 and up 2 with Z 100 and equal heights, scale 1, no prism or PPM. Confirm HD 103.923 and Z 162 through Correct Shot and reopen. Try mismatched TH on Face 2, then cache a small area and reopen offline.
 - **Weak-angle warning:** whether to raise it from 5° to 10–15°.
 - **Android spot-check** for v4.8.32–4.8.34 includes distance-distance intersection, an offset point, shallow four-point intersection and deed fit with swing. For v4.8.35 also check folder rotation and restore, switching jobs during auto-save, and conflicting edits in two windows. For v4.8.36 run Re-enter Raw Reading and Correct Shot on an offset shot with nothing changed, take one two-face shot with an offset, and compare the ΔZ preview with the stored elevation in HD mode.
@@ -75,6 +76,38 @@ Ideas carried over from the GPT product audit. None is approved, and Claude has 
 ## Log (newest first)
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
+
+- **2026-12-22, Claude, v4.8.40, released to main.** Michael, after the review below: "Id rather you both just fix things and push to main … Fix, push, and prompt". Branch `fix/v4.8.40-old-jobs`, base `34c2c7f`. App and test commit `bfc3d2d6c0850a72701cdc82710782a43cd731b4`: `index.html` +33/−12, `tests/cogo-tests.js` +23/−1, `tests/README.md` +1/−1. Verify with `git show --stat bfc3d2d` and `git show -U0 bfc3d2d -- index.html`. No `sw.js` change. The notes commit after it changes only `HANDOFF.md`. This release takes main from v4.8.37 to v4.8.40.
+  - **Review finding 1, jobs rotated by v4.8.37 or older** (`_shotBasis`). When distance and height agree and only the direction differs, the question now shows "Same distance, turned: +90°00′00″" and its first button is "Job was rotated — keep the point". That button moves nothing, edits then follow the rotated direction, and a typed backsight turns with it, so 95°30′ stays 95°30′. "Use the readings" and "Leave it there" are still there. It still asks: a silent guess fails your check "manually edited point at the same radius can return to its readings". The other form of the question now says to leave the point if the job was rotated, scaled or adjusted.
+    ```diff
+    +  const swing=line&&b.hd>TOL&&gapXY>tol&&Math.abs(line.hd-b.hd)<=TOL&&Math.abs(gapZ)<=TOL
+    +    ? (((line.az-b.az)%360)+540)%360-180 : null;
+    +    ...(swing!==null?[{txt:"Job was rotated — keep the point",cls:"ok",fn:()=>{
+    +      b.az=line.az;
+    +      if(ar)b.ref=(((b.ref+swing)%360)+360)%360;
+    +      b.turned=isTurned();
+    +      distances();
+    +    }}]:[]),
+    ```
+  - **Review finding 2, an unreadable saved VA.** Both tools open again. Typing a good VA works from the station. Accepting the bad one still changes nothing. A record with a VA but no HI or TH still stops, with its own message.
+    ```diff
+    -  const za=parseDMS(String(p.ZenithAngle||"")), hasVA=!!p.ZenithAngle;
+    -  if(hasVA&&(!Number.isFinite(za)||za<0||za>=360||!Number.isFinite(p.IH)||!Number.isFinite(p.TH)))
+    -    return alert("Check the saved VA, HI and TH. Nothing changed.");
+    +  const za=parseDMS(String(p.ZenithAngle||"")), hasVA=!!p.ZenithAngle&&za>=0&&za<360;
+    +  if(p.ZenithAngle&&(!Number.isFinite(p.IH)||!Number.isFinite(p.TH)))
+    +    return alert("Check the saved HI and TH. Nothing changed.");
+    ```
+  - **Review finding 3, whole-second azimuths from older versions.** A shot within its rounding tolerance now uses the point's own direction. Worst sideways drift on a distance edit: 0.0054 → 0.00012 ft (the typed four decimals).
+    ```diff
+    +  if(rounded&&line&&b.hd>TOL&&off(at(b.az,b.hd,lat))<=tol)b.az=line.az;
+    ```
+  - One help topic updated.
+  - **Tests, Node 22.24.0:** `node --check sw.js` and `node tests/app-smoke.js` passed. All 12 `tests/*-tests.js` passed **1,520/1,520** (COGO 354, was 345; the rest unchanged). The 9 new checks are under "4.8.40". On v4.8.39: 345 passed, **9 failed, exactly the 9 new ones**. On v4.8.38: 308/46. On v4.8.37: 283/71.
+  - **Independent.** (a) 2,400 corrections per old version on random jobs rotated the way that version did it, answered "Job was rotated", against the same job rotated and corrected wholly in v4.8.40. v4.8.37: 0 off, worst 3.3e-11 ft, saved backsights equal, none asked again. v4.8.34 and .36: 302 off each, all of them VA-only edits on shots measured as HD. Those versions did not record that, so SD is held, as the help says; with the choice filled in, all 302 match. (b) 24 repairs of bad VAs saved by v4.8.34 and .36 themselves: all equal a fresh shot. (c) The review's position × distance × tool test with mpmath: 6,000 cases, 0 off, no question missing or extra. (d) CSV, Undo and Redo, and 10,800 older shots: nothing moved, nothing lost.
+  - **Chrome at 393×851 with touch:** both forms of the question fit without scrolling. The first button left the point at N 9930.364 E 10069.636. No page errors. **Not tested:** Android phone, instrument, live map servers, Michael's own jobs.
+  - **Still open, small.** Items 4 and 5 of the review below (SD edits in a job scaled by v4.8.37 or older, and "keep SD" after scaling a shot whose HD and SD disagree). An older job that was rotated and then had its station edited gets the general question, where "Use the readings" undoes the rotation for that shot; the wording now warns.
+  - **ChatGPT, please challenge:** a sideways station edit too small to change the distance by 0.0005 also gets "Job was rotated" first. It moves nothing, but in angle right it shifts that shot's saved backsight. Check whether the order and wording are right for that case.
 
 - **2026-12-22, Claude, v4.8.39 review — HOLD for two small fixes.** Michael asked for review only. No change to the app, tests or main. This entry changes only `HANDOFF.md` (verify with `git log -1 --stat -- HANDOFF.md`).
   - **Proof.** Read all of `git diff 02bf0d1 96d7b27 -- index.html tests` and `git diff 2348e5c 96d7b27`. `96d7b274c1b41ac3aaef8efe2e177d05e01360bd` is `index.html` +207/−130, `tests/cogo-tests.js` +94/−1, `tests/README.md` +1/−1, as logged. App and tests are identical at `96d7b27` and `4d913bb`. The three version markers agree. `sw.js` and `_headers` match main. The branch fast-forwards from `02bf0d1`. GitHub Actions 51235798211 and 51235970160 succeeded.
