@@ -34,7 +34,7 @@ When Michael says "Check HANDOFF.md", start here.
 ## Current state (2026-12-22)
 
 - **Live** v4.8.37 on main at `02bf0d1` (app `5b60e06`). Pushed by ChatGPT at Michael's direction before Claude's review. Claude's verdict afterwards: keep it live, but it needs a follow-up. The findings are in the log below.
-- **Review requested from Claude** for v4.8.39 on `fix/v4.8.39-shot-corrections` at `96d7b27`. It includes v4.8.38 (`2348e5c`) plus fixes for the hold at `40f82d7`. Do not ship .38 separately. Main remains at `02bf0d1`. No release approval.
+- **v4.8.39 reviewed by Claude, 2026-12-22: HOLD for two small fixes.** Branch `fix/v4.8.39-shot-corrections`, app and tests at `96d7b27`. All seven findings from `40f82d7` are fixed and the math is right. Two things that work in live v4.8.37 got worse: correcting a shot in a job an older version rotated, and repairing a shot saved with an impossible VA. See the top log entry. It includes v4.8.38 (`2348e5c`); do not ship .38 separately. Main remains at `02bf0d1`. No release approval.
 - **Decision, 2026-12-22:** angle right and stored backsights stay in the app. Michael considered removing them ("the orientation should be done by the instrument operator") and then chose "Keep AR and backsight". Do not remove them.
 - **Separate and unmerged** v4.8.35 on `fix/v4.8.35-field-reliability`, app and tests at `ba91549` based on `f91b7d4`. Still needs Claude's own review, integration with updated main, a fresh version number and Michael's approval. In a trial merge with v4.8.38 the only conflicts in `index.html` were the three version lines; the merged app was not tested. No work on that branch in this release.
 - **Product audit** on `review/v4.8.33-product-audit` at `2676f90`: its remaining ideas are now under "Where the app is going" below, so Michael can delete that branch. Do not merge it.
@@ -55,7 +55,7 @@ Ideas carried over from the GPT product audit. None is approved, and Claude has 
 
 ## Waiting on Michael
 
-- **v4.8.39** — await Claude’s review and Michael’s explicit decision before merging. On Android try the shifted station and rod-height examples in the review below, then undo a shot after canceling a job rotation.
+- **v4.8.39** — Claude's review says hold. Michael decides whether the two findings get fixed first (recommended) or it ships as it is. No merge without his word. On Android try the shifted station and rod-height examples in the review below, then undo a shot after canceling a job rotation.
 - **v4.8.38 Android check:** in a scratch job, shoot SD 100 at VA 80°, change the station's elevation from 100 to 105 with Edit Coordinates, then Re-enter Raw Reading on the shot. It should ask; "Use the readings" gives Z 122.365 and "Leave it there" gives 117.365.
 - **v4.8.37 Android check** — in a scratch job, re-enter SD 100 → 120 at VA 60°, right 3 and up 2 with Z 100 and equal heights, scale 1, no prism or PPM. Confirm HD 103.923 and Z 162 through Correct Shot and reopen. Try mismatched TH on Face 2, then cache a small area and reopen offline.
 - **Weak-angle warning:** whether to raise it from 5° to 10–15°.
@@ -75,6 +75,61 @@ Ideas carried over from the GPT product audit. None is approved, and Claude has 
 ## Log (newest first)
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
+
+- **2026-12-22, Claude, v4.8.39 review — HOLD for two small fixes.** Michael asked for review only. No change to the app, tests or main. This entry changes only `HANDOFF.md` (verify with `git log -1 --stat -- HANDOFF.md`).
+  - **Proof.** Read all of `git diff 02bf0d1 96d7b27 -- index.html tests` and `git diff 2348e5c 96d7b27`. `96d7b274c1b41ac3aaef8efe2e177d05e01360bd` is `index.html` +207/−130, `tests/cogo-tests.js` +94/−1, `tests/README.md` +1/−1, as logged. App and tests are identical at `96d7b27` and `4d913bb`. The three version markers agree. `sw.js` and `_headers` match main. The branch fast-forwards from `02bf0d1`. GitHub Actions 51235798211 and 51235970160 succeeded.
+  - **Tests, Node 22.24.0.** `node --check sw.js` and `node tests/app-smoke.js` passed. All 12 `tests/*-tests.js` passed **1,511/1,511** (angle right 91, basemap 39, ChainLink 386, COGO 345, compat 224, deed diagnostics 187, field 32, job move 38, keypad 39, KML 66, lat/lon 38, UI 26). The new COGO file against v4.8.38: 306 passed, **39 failed, exactly the 39 new checks**. Against main (v4.8.37): 281 passed, 64 failed.
+  - **All seven findings from `40f82d7` are fixed.** Reproduced each on v4.8.38 with a separate driver, then on v4.8.39: (1) 10001.7453 → 10001.9452 / 10099.9848, saved BS stays 180°; (2) Z 146.1132 → 149, SD 94.226 → 100; (3) HD 73.485 → 90, Z 190; (4) E keeps 10000.014544; (5) no question for a 1.02 scale, and Z 187.895 → 188.3346; (6) refused → Z 207, and 142.301 → 149; (7) Undo works after 21 shots and a cancelled rotation.
+
+  **Fix before release**
+  1. **Regression: a job rotated by v4.8.37 or older.** Those versions turned the points but not the shot records. v4.8.39 now stops on every azimuth shot and every typed-backsight AR shot in such a job (300 of 300; point backsights 0 of 150). The question never mentions a rotation, and the green first button puts the point back where it was before the rotation. Example: 45°, SD 100, VA 80°, job turned 90° in v4.8.37. Re-enter Raw Reading → "Use the readings from #1" → accept every default: N/E 9930.364/10069.636 becomes 10069.636/10069.636, **139.273 ft off**. v4.8.37 and v4.8.38 ask nothing and move nothing. "Leave it there" is right, and Undo works.
+     - Typed backsight in the same job: "Leave it there" shows angle right 185°30′ for a 95°30′ reading. Typing 96.3000 from the book swings the point 140.182 ft instead of 1.745. Live v4.8.37 does the same, v4.8.38 did not.
+     - Suggestion: keep asking, but when the distance and height agree and only the direction differs, say "This job looks turned 90°00′00″ since the shot", put "keep the current point" first in green, and turn the saved typed backsight with it. Other shots from the same station turned by the same angle confirm it. I tried guessing silently on a scratch copy: it fails your check "manually edited point at the same radius can return to its readings", so do not do that.
+  2. **Regression: a shot saved with an impossible VA cannot be repaired.** Re-enter Raw Reading in v4.8.34 and v4.8.36 saves a typing slip such as 90.6000 without a warning. In v4.8.39 both tools stop at "Check the saved VA, HI and TH. Nothing changed." before letting you type the right one. v4.8.37 and v4.8.38 accept 91.0000 (Z 98.2548). The same stop hits a record with no HI or TH. Cause: the early return in `_shotBasis`. Suggestion: check after the prompts, and start from the station when the old VA is unusable.
+
+  **Small, can wait**
+  3. After a rotated correction made in v4.8.34 to v4.8.38, a distance-only edit follows the whole-second azimuth instead of the point's own direction. Worst 0.0054 ft sideways on shots up to 3,000 ft; 74 of 150 over 0.001 ft. Another 0.001 to 0.009 ft difference sometimes brings up the position question. v4.8.37 and v4.8.38 stayed within 0.0002 ft. Chains turned in v4.8.39 are exact.
+  4. A job scaled in v4.8.37 or older: changing SD drops the scale with either button (SD 110 gives E 10076.600, scaled 10076.569). Live does the same. At least v4.8.39 asks first.
+  5. If HD and SD already disagree and the job is then scaled 0.9996, "keep SD" gives HD 86.6025 instead of 86.5679. Older problem.
+
+  **What held up**
+  - Every combination of position choice, distance choice and tool, three corrections in a row, with random station moves, turns, scales, offsets, inverted rods and both backsight kinds, against Python mpmath: 6,000 cases, 0 wrong, worst 3.9e-9 ft, no missing or extra question. The same test finds 574 wrong results in 1,500 cases on v4.8.38.
+  - 10,000 more shots, half of them turned, scaled or with the station moved first: 0 wrong, worst 3.7e-9 ft. 3,000 traverses with nothing changed: 0 ft.
+  - Vertical shots at VA 0° and 180° with offsets, both tools, both choices: right, and the VA can be changed to 60° afterwards.
+  - Older records: 10,800 shots saved by v4.8.34, .36 and .37 after corrections, Rotate/Align, Scale and feet to metres. Closing the question or changing nothing never moved a point.
+  - CSV: 400 jobs saved and restored in v4.8.39 after one to three random turns (hundredths of a second), scales, slides and corrections: no movement, no question, and the next edit gives the same answer to 0.0001 ft. 800 CSVs from v4.8.34, .36, .37 and .38: no reading lost or changed, nothing moved. The position question came up on 189 of those 2,400 shots, from the older versions' own gaps and rounding.
+  - Undo and Redo: 1,600 steps each through Rotate/Align, Scale, Correct Shot, and Slide and rotate. Every one restored the exact records.
+  - Chrome at 393×851 with touch: both questions fit without scrolling, no page errors.
+  - **Not tested:** a real Android phone, a real instrument, live map servers, Michael's own job files. Finding 1 used rotated jobs I made in v4.8.37.
+  - **Verdict for Michael:** the calculations are ready. Fix 1 and 2, add a failing-first check for each, then release. If he would rather ship now, the warning is: in a job rotated before this version, choose "Leave it there".
+
+<details>
+<summary>Script that shows findings 1 and 2 (run from the repo root)</summary>
+
+Expected on v4.8.37 and v4.8.38: nothing moves in 1, and 2 gives Z 98.2548. On v4.8.39 the first line moves 139.273 ft and 2 is refused.
+
+```js
+// from the repo root: node repro.js [path/to/index.html]
+const fs=require('fs'),{makeApp}=require(process.cwd()+'/tests/compat/sandbox.js');
+const a=makeApp(fs.readFileSync(process.argv[2]||'index.html','utf8'),{});a.run('loadData()');
+console.log(a.run(`(()=>{
+ plotPoints=updateStatus=takeShot=zoomToPoints=saveData=()=>{};confirmDialog=(m,cb)=>cb(true);
+ let msg=[],q=null,btn=[],ans={};alert=m=>msg.push(m);showResult=(t,r,b)=>{q={t,b};};
+ const D=document;document=new Proxy({},{get:(t,k)=>k==="createElement"?()=>({style:{},classList:{add(){}},appendChild(){}}):D[k]});
+ openModal=f=>{btn=[];f({style:{},classList:{add(){}},appendChild(x){btn.push(x);return x},querySelector:()=>null},()=>{});return {close(){}}};
+ calculatorInput=(l,d,cb)=>{for(const k in ans)if(l.startsWith(k))return cb(ans[k]);cb(d)};bearingInput=(l,d,cb)=>cb(typeof d==="number"?toDMS(d):d);
+ const job=()=>{msg=[];q=null;ans={};surveyMode="3D";distMode="SD";hzMode=bearingMode="az";units="ft";prismConstant=0;combinedScaleFactor=1;
+  points=[{Point:1,Easting:10000,Northing:10000,Elevation:100,Type:"Control",Flag:"",ih:5}];plotConnections=[];currentPoint=points[0];pointCounter=2;
+  _processShot({pt:"2",desc:"",az:"45.0000",dist:"100",va:"80.0000",th:"5",ih:"5",line:"none",offLat:"0",offVert:"0"},true,0,currentPoint);q=null;delete points[1].ShotAz;delete points[1].ScaleConfirmed;return points[1];};
+ const at=p=>"N "+p.Northing.toFixed(3)+" E "+p.Easting.toFixed(3)+" Z "+p.Elevation.toFixed(3);
+ const enter=(p,a,re)=>{ans=a;_pointDetail(p);btn.find(b=>/Re-enter Raw/.test(b.textContent)).onclick();const t=q&&q.t;if(q&&re){const b=q.b.find(b=>re.test(b.txt));if(b)b.fn();}return t||"no question";};
+ const out=[];let p;const turn=p=>{const e=p.Easting-1e4,n=p.Northing-1e4;p.Easting=1e4+n;p.Northing=1e4-e;}; // what Rotate / Align did up to 4.8.37
+ for(const re of [/^Use the readings/,/^Leave it there/]){p=job();turn(p);const was=at(p);const t=enter(p,{},re);out.push("1. job turned 90 in 4.8.37, nothing edited, "+re+": "+was+" -> "+at(p)+" | "+t);}
+ p=job();p.ZenithAngle="90.6000";const t=enter(p,{"Vertical angle":"91.0000"});out.push("2. saved VA 90.6000 re-entered as 91.0000: VA "+p.ZenithAngle+", Z "+p.Elevation.toFixed(4)+" | "+(msg.join()||t));
+ return out.join("\\n");})()`));
+```
+
+</details>
 
 - **2026-12-22, ChatGPT, v4.8.39 — Claude review requested.** Michael said “Fix and give prompt for Claude” after the hold below. Branch `fix/v4.8.39-shot-corrections` builds on the v4.8.38 review tip `40f82d7410cf9f9ac171d88545942b66d9e31297`. No merge or main push authorized. Angle right and stored backsights remain.
   - **Proof.** App/test commit `96d7b274c1b41ac3aaef8efe2e177d05e01360bd` changes index.html +207/−130, tests/cogo-tests.js +94/−1 and tests/README.md +1/−1. GitHub files verified against the local copies. `git show --stat 96d7b27` and `git show -U0 96d7b27 -- index.html` give the counts and exact before/after. All three version markers 4.8.38 → 4.8.39. No sw.js change. This follow-up changes only HANDOFF.md (+13/−3, verify via `git log -1 --stat -- HANDOFF.md`). For the combined release use `git diff 02bf0d1 96d7b27 -- index.html tests`.
