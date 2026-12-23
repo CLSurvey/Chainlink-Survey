@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.34">
+<meta name="application-name" content="ChainLink-v4.8.36">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.34</title>
+<title>ChainLink Survey v4.8.36</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.34";
+const APP_VERSION = "4.8.36";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -5423,6 +5423,32 @@ function _applyAtm(dist){
 }
 function _csf(){ return (combinedScaleFactor>0 && combinedScaleFactor!==1) ? combinedScaleFactor : 1; }
 
+/* 4.8.36: one reduction for stored shots, two-face shots, Check Shot and the ΔZ preview.
+   dist is the form's distance (SD or HD per distMode), za the zenith in degrees. The prism
+   constant lies along the line of sight, so an HD gets it after conversion to slope.
+   null = an HD with a vertical sight: no slope distance has that horizontal part. */
+const _VERT_HD_MSG="VA is straight up or down: a horizontal distance can't be used. Check the VA or use SD.";
+function _formSD(dist,za){
+  if(distMode!=="HD") return _applyAtm(dist+prismConstant);
+  const s=Math.abs(Math.sin(za*Math.PI/180));
+  return s>0.0001 ? _applyAtm(dist)/s+_applyAtm(prismConstant) : null;
+}
+// Station-to-point ΔZ exactly as the shot will be stored; null until the readings are usable.
+// vertOff: the vertical offset, for the forms that store it.
+function _formDZ(fields,vertOff){
+  const va=parseDMS(fields.va), d=parseFloat(fields.dist);
+  if(isNaN(va)||va<0||va>=360||isNaN(d)||d<=0) return null;
+  const sd=_formSD(d,va);
+  if(sd===null) return null;
+  return sd*Math.cos(va*Math.PI/180)+(parseFloat(fields.ih)||0)-(parseFloat(fields.th)||0)+(vertOff||0);
+}
+// Lateral offset, perpendicular to the shot azimuth: + right (az+90°), - left (az-90°).
+function _applyLatOffset(E,N,az,latOff){
+  if(!latOff) return {E,N};
+  const perp=((az+(latOff>=0?90:-90)+360)%360)*Math.PI/180, d=Math.abs(latOff);
+  return {E:E+d*Math.sin(perp), N:N+d*Math.cos(perp)};
+}
+
 function atmosphericSetup(onDone){
   openModal((modal,close)=>{
     modal.innerHTML="<h2>🌡 Atmospheric PPM</h2>"+
@@ -5761,6 +5787,8 @@ function _shotForm(prefillDesc, autoLine, onStore){
     }
     const storeLabel=()=>{ const n=nextField(); return n ? "NEXT ▸ "+({az:"ANGLE",dist:"DIST",va:"VA"})[n] : "✓ STORE SHOT"; };
     function syncStore(){ const sb=modal.querySelector(".np-ok"); if(sb) sb.textContent=storeLabel(); }
+    // 4.8.36: the ΔZ that will be stored. A two-face shot (onStore) stores no offsets.
+    function _previewDZ(){ return _formDZ(fields,onStore?0:parseFloat(fields.offVert)||0); }
     function clearErr(){ if(!formErr) return; formErr=""; const e=modal.querySelector(".sf-err"); if(e) e.remove(); }
     function storeOrNext(){
       const n=nextField();
@@ -5861,13 +5889,9 @@ function _shotForm(prefillDesc, autoLine, onStore){
         const r4 = r3;
         const thF = document.createElement("div"); thF.className="sf-field";
         // Live ΔZ preview, shown at the right of the Target Ht label
-        const vaNum=parseDMS(fields.va), distNum=parseFloat(fields.dist);
-        const ihNum=parseFloat(fields.ih)||0, thNum=parseFloat(fields.th)||0;
         let dzTxt="ΔZ —", dzCol="var(--muted)";
-        if(!isNaN(vaNum)&&!isNaN(distNum)&&distNum>0){
-          // ZA convention: ΔZ = SD × cos(ZA), HI applied, TH subtracted
-          const zaRad = vaNum*Math.PI/180;
-          const dz = distNum*Math.cos(zaRad)+ihNum-thNum;
+        const dz=_previewDZ();
+        if(dz!==null){
           dzTxt = "ΔZ "+(dz>=0?"+":"")+dz.toFixed(3);
           dzCol = dz>0?"var(--accent2)":dz<0?"var(--danger)":"var(--ok)";
         }
@@ -6089,9 +6113,8 @@ function _shotForm(prefillDesc, autoLine, onStore){
       // 4.8.19: the ΔZ preview follows every keypress, not just a field change
       const dzE=modal.querySelector(".sf-dz");
       if(dzE){
-        const va=parseDMS(fields.va), sd=parseFloat(fields.dist), ih=parseFloat(fields.ih)||0, th=parseFloat(fields.th)||0;
-        if(!isNaN(va)&&!isNaN(sd)&&sd>0){
-          const dz=sd*Math.cos(va*Math.PI/180)+ih-th;
+        const dz=_previewDZ();
+        if(dz!==null){
           dzE.textContent="ΔZ "+(dz>=0?"+":"")+dz.toFixed(3);
           dzE.style.color=dz>0?"var(--accent2)":dz<0?"var(--danger)":"var(--ok)";
         } else { dzE.textContent="ΔZ —"; dzE.style.color="var(--muted)"; }
@@ -6215,6 +6238,7 @@ function _shotFormCheck(fields,is3D,occ,skipPt){
   if(is3D){
     const za=parseDMS(fields.va);
     if(isNaN(za)||za<0||za>=360) return {msg:"Bad vertical angle (VA) — 90 = level, under 90 uphill.",field:"va"};
+    if(_formSD(d,za)===null) return {msg:_VERT_HD_MSG,field:"va"};
   }
   return null;
 }
@@ -6263,33 +6287,24 @@ function _processShot(fields, is3D, ih, occ){
 
   let distVal = parseFloat(fields.dist);
   if(isNaN(distVal)||distVal<=0){alert("Bad distance.");takeShot();return}
-  // Apply prism constant to raw measurement. 4.8.30: it lies along the line of sight —
-  // a horizontal distance in 3D gets it after conversion to slope (below), not here
-  const _hdIn = is3D && distMode==="HD";
-  if(!_hdIn) distVal += prismConstant;
-  // 4.8.22: atmospheric PPM here; the grid CSF goes on the horizontal part only
-  distVal = is3D ? _applyAtm(distVal) : _applyPPM(distVal);
+  // Prism constant, PPM and CSF. In 3D _formSD does the first two (below) and the grid
+  // CSF goes on the horizontal part only (4.8.22)
+  if(!is3D) distVal=_applyPPM(distVal+prismConstant);
 
   let E,N,Z,hd;
   if(is3D){
     let za = parseDMS(fields.va);
     if(isNaN(za)||za<0||za>=360){alert("Bad vertical angle (VA) — 90=level, <90=uphill, >90=downhill.");takeShot();return}
     if(za>180) za=360-za; // reverse-face reading: fold to direct (4.7.25)
+    const sd=_formSD(distVal,za);
+    if(sd===null){alert(_VERT_HD_MSG);takeShot();return}   // 4.8.36: it was stored as HD 0 with the HD as height
     const th = parseFloat(fields.th)||0;
     const ihUsed = parseFloat(fields.ih)||0;
     occ._lastTH = th;
     _lastTHValue = th; // persist across shots
     occ.ih = ihUsed;
-    if(distMode==="HD"){
-      // User entered horizontal distance — derive SD from HD and ZA for storage
-      // HD = SD × sin(ZA) → SD = HD / sin(ZA)
-      const zaRad=za*Math.PI/180;
-      const sd=(Math.abs(Math.sin(zaRad))>0.0001 ? distVal/Math.sin(zaRad) : distVal)+_applyAtm(prismConstant);
-      ({E,N,Z,hd} = computeShot3D(occ,trueAz,sd,za,ihUsed,th,_csf()));
-      fields._sdDerived=sd; // store for raw record
-    } else {
-      ({E,N,Z,hd} = computeShot3D(occ,trueAz,distVal,za,ihUsed,th,_csf()));
-    }
+    ({E,N,Z,hd} = computeShot3D(occ,trueAz,sd,za,ihUsed,th,_csf()));
+    fields._sdDerived=sd; // store for raw record
   } else {
     ({E,N,Z,hd} = computeShot2D(occ,trueAz,distVal));
   }
@@ -6297,14 +6312,7 @@ function _processShot(fields, is3D, ih, occ){
   // Apply lateral and vertical offsets
   const latOff  = parseFloat(fields.offLat)  || 0;
   const vertOff = parseFloat(fields.offVert) || 0;
-  if(latOff !== 0){
-    // Lateral offset: perpendicular to shot azimuth
-    // +right = az+90°, -left = az-90°
-    const perpAz = (trueAz + (latOff>=0?90:-90) + 360) % 360;
-    const absOff = Math.abs(latOff);
-    E += absOff * Math.sin(perpAz*Math.PI/180);
-    N += absOff * Math.cos(perpAz*Math.PI/180);
-  }
+  ({E,N}=_applyLatOffset(E,N,trueAz,latOff));
   if(vertOff !== 0){
     Z += vertOff;
   }
@@ -6412,18 +6420,11 @@ function _twoFaceParse(fields,is3D,occ){
   if(isNaN(dist)||dist<=0) return null;
   // same corrections as a normal shot; the CSF on the horizontal part only (4.8.22)
   if(!is3D) return {az, hd:_applyPPM(dist+prismConstant), ar};
-  // 4.8.30: in HD mode the prism constant goes on after the conversion to slope distance
-  dist=_applyAtm(distMode==="HD"?dist:dist+prismConstant);
   const va=parseDMS(fields.va);
   // Face 2 (reverse) zeniths read 180–360 — they are valid, not errors (4.7.25)
   if(isNaN(va)||va<0||va>=360) return null;
-  // Form distance is SD or HD depending on distMode; reduce to slope distance.
-  // |sin| — a reverse-face zenith has a negative sine, which made SD negative.
-  let sd=dist;
-  if(distMode==="HD"){
-    const s=Math.abs(Math.sin(va*Math.PI/180));
-    sd=(s>0.0001 ? dist/s : dist)+_applyAtm(prismConstant);
-  }
+  const sd=_formSD(dist,va);   // null: an HD with a vertical sight (4.8.36)
+  if(sd===null) return null;
   const th=parseFloat(fields.th)||0;
   return {az, va, sd, th, ar};
 }
@@ -6550,7 +6551,16 @@ function checkShot(){
           calculatorInput(`Measured HD to #${knownPt.Point} (${units}):`,"",s=>{
             if(!s)return; const v=parseFloat(s);
             if(isNaN(v)||v<=0){alert("Bad distance.");return}
-            cb(_applyPPM(v+prismConstant)); // same corrections as a regular shot
+            // same corrections as a regular shot. 4.8.36: a 3D shot puts the prism constant on
+            // the line of sight, so only part of it reaches the HD — that takes the VA
+            if(surveyMode!=="3D"||!prismConstant){cb(_applyPPM(v+prismConstant));return}
+            calculatorInput("Vertical angle VA (DDD.MMSS, 90 = level):","90.0000",vs=>{
+              if(!vs)return; const va=parseDMS(vs);
+              if(isNaN(va)||va<0||va>=360){alert("Bad vertical angle (VA).");return}
+              const sd=_formSD(v,va);
+              if(sd===null){alert(_VERT_HD_MSG);return}
+              cb(sd*Math.abs(Math.sin(va*Math.PI/180))*_csf());
+            });
           });
           return;
         }
@@ -7364,8 +7374,11 @@ function _pointDetail(p){
 
               // Compute new position
               const oldE=p.Easting, oldN=p.Northing;
-              const newE=occ.Easting  + hd*Math.sin(trueAz*Math.PI/180);
-              const newN=occ.Northing + hd*Math.cos(trueAz*Math.PI/180);
+              // 4.8.36: the shot's recorded offsets go back on, as when it was stored. They were
+              // dropped, so accepting every value unchanged moved the point
+              const {E:newE,N:newN}=_applyLatOffset(
+                occ.Easting  + hd*Math.sin(trueAz*Math.PI/180),
+                occ.Northing + hd*Math.cos(trueAz*Math.PI/180), trueAz, parseFloat(p.LatOffset)||0);
               const dE=newE-oldE, dN=newN-oldN;
 
               // Capture old azimuth BEFORE mutating p
@@ -7389,7 +7402,7 @@ function _pointDetail(p){
                 const zaRad=d3.za*Math.PI/180;
                 const hdCalc=d3.sd*Math.sin(zaRad);
                 const dZ=d3.sd*Math.cos(zaRad);
-                newZ=(occ.Elevation||0)+d3.ih+dZ-d3.th;
+                newZ=(occ.Elevation||0)+d3.ih+dZ-d3.th+(parseFloat(p.VertOffset)||0);
                 // Also update hd from slope dist if 3D
               }
               const oldZ=p.Elevation||0;
@@ -8467,11 +8480,12 @@ function cogoInverse(){
     const hd=Math.hypot(dE,dN);
     let az=Math.atan2(dE,dN)*180/Math.PI;if(az<0)az+=360;
     const slope=Math.hypot(hd,dZ);
-    const grade=hd>0?(dZ/hd)*100:null;
+    const flat=hd>=0.0005;   // 4.8.36: under that the HD reads 0.000, and has no usable direction or grade
+    const grade=flat?(dZ/hd)*100:null;
     const u=units;
     showResult("Inverse #"+pa.Point+"→#"+pb.Point,[
       {lbl:"ΔN:",val:dN.toFixed(3)+" "+u},{lbl:"ΔE:",val:dE.toFixed(3)+" "+u},{lbl:"ΔZ:",val:dZ.toFixed(3)+" "+u},
-      {lbl:"Azimuth:",val:hd>0?fmtBrg(az):"—"},{lbl:"Horiz D:",val:hd.toFixed(3)+" "+u},
+      {lbl:"Azimuth:",val:flat?fmtBrg(az):"—"},{lbl:"Horiz D:",val:hd.toFixed(3)+" "+u},
       {lbl:"Slope D:",val:slope.toFixed(3)+" "+u},{lbl:"Grade:",val:grade===null?"—":grade.toFixed(2)+"%"},
     ],[
       {txt:"Save Midpoint",cls:"blue",fn:()=>_saveCogoPoint({Northing:(pa.Northing+pb.Northing)/2,Easting:(pa.Easting+pb.Easting)/2,Elevation:(pa.Elevation+pb.Elevation)/2},pa.Point,pb.Point,"MID")},
@@ -9711,6 +9725,9 @@ function _resection2pt(){
         const dist1=parseFloat(d1);if(isNaN(dist1)||dist1<=0)return alert("Bad distance");
         calculatorInput("Known Point 2 #:","",b=>{if(!b)return;
           const pB=points.find(p=>p.Point==+b);if(!pB)return alert("Not found");
+          // 4.8.36: the same control twice always "agrees" with itself — no check at all
+          if(pA===pB||dist2D(pA,pB)<0.01)
+            return alert("Both observations are to the same control position. Use two different known points.");
           bearingInput(`True Azimuth to #${pB.Point}:` ,"",az2=>{if(!az2)return;
             const a2=parseBrg(az2);if(isNaN(a2))return alert("Bad azimuth");
             calculatorInput(`Horizontal Dist (HD, not slope) to #${pB.Point} (${units}):` ,"",d2=>{if(!d2)return;
@@ -19618,7 +19635,7 @@ const HELP_TOPICS = [
 <h3>Instrument Profile (3D only)</h3>
 <p>In <strong>Project → Settings → Instrument Profile</strong>:</p>
 <ul>
-<li><strong>Distance Input: SD / HD</strong> — toggle whether you enter slope distance or horizontal distance. In HD mode the app back-computes slope distance from HD and zenith angle for storage.</li>
+<li><strong>Distance Input: SD / HD</strong> — toggle whether you enter slope distance or horizontal distance. In HD mode the app back-computes slope distance from HD and zenith angle for storage. A straight up or down sight needs SD.</li>
 <li><strong>Prism Constant</strong> — a fixed offset added to every measured distance. Enter negative for a standard prism (e.g. −0.098 for a −30mm prism). Defaults to 0.</li>
 <li><strong>Grid Scale Factor (CSF)</strong> — the combined (grid × elevation) scale factor for working on a map projection such as State Plane or UTM. Every measured distance is multiplied by it, so stored coordinates land on grid. Leave at 1 for local/ground jobs. When active, stakeout also shows the ground distance to lay out with a tape.</li>
 </ul>
@@ -19706,7 +19723,7 @@ const HELP_TOPICS = [
 </ul>
 <h3>Elevation Formula</h3>
 <p><code>Z = station_elev + HI + SD×cos(ZA) − TH</code></p>
-<div class="tip">Preview ΔZ shows in real time as you type — use it to sanity-check before storing.</div>`},
+<div class="tip">Preview ΔZ shows in real time as you type — use it to sanity-check before storing. It is the elevation change that will be stored, with the prism constant, PPM and vertical offset included.</div>`},
 
   { id:"shot-offset", section:"Shots", title:"Shot Offsets",
     preview:"Lateral and vertical offset from the shot position",
@@ -19723,7 +19740,7 @@ const HELP_TOPICS = [
     preview:"Verify your position against a known point after setup",
     body:`<h3>Check Shot</h3>
 <p>Tap <strong>Field → Check Shot</strong> after setting up at a new station.</p>
-<p>Enter the known point number, your instrument reading to it, and the measured horizontal distance. With shots set to angle right, the reading is the angle right from your backsight, and the result shows what the instrument should read. Results show:</p>
+<p>Enter the known point number, your instrument reading to it, and the measured distance: slope distance and VA in 3D, or horizontal distance if that is your Distance Input. With a prism constant set, a 3D horizontal distance also asks for the VA. With shots set to angle right, the reading is the angle right from your backsight, and the result shows what the instrument should read. Results show:</p>
 <ul>
 <li>Expected vs measured azimuth and angular error</li>
 <li>Expected vs measured distance and distance error</li>
@@ -19901,7 +19918,7 @@ const HELP_TOPICS = [
     preview:"Determine your position from observations to known points",
     body:`<h3>Resection — Find Your Position</h3>
 <h3>2-Point: True Az + Distance</h3>
-<p>Shoot two known points, record true azimuth and <strong>horizontal</strong> distance to each (reduce slope distances first). App averages the two independent solutions and reports the residual.</p>
+<p>Shoot two known points, record true azimuth and <strong>horizontal</strong> distance to each (reduce slope distances first). App averages the two independent solutions and reports the residual. The two known points must be different.</p>
 <h3>2-Point: Distance Only</h3>
 <p>Shoot distance to two known points — no azimuth needed. Two solutions shown on canvas — pick the correct one.</p>
 <h3>3-Point: Tienstra</h3>
@@ -20054,7 +20071,7 @@ const HELP_TOPICS = [
 <h3>Edit Coords / Desc</h3>
 <p>Edit any computed value directly.</p>
 <h3>Re-enter Raw Reading</h3>
-<p>Correct the instrument reading, distance, and in 3D mode: slope distance, zenith angle, HI, and TH. The app recomputes the point position from the original occupation. A shot taken as an angle right is re-entered as an angle right, turned from the backsight azimuth it was shot with.</p>
+<p>Correct the instrument reading, distance, and in 3D mode: slope distance, zenith angle, HI, and TH. The app recomputes the point position from the original occupation and keeps the shot's lateral and vertical offsets. A shot taken as an angle right is re-entered as an angle right, turned from the backsight azimuth it was shot with.</p>
 <p>If downstream points exist (points shot from this point or its children), you're offered to <strong>Rotate & Recompute Chain</strong> — applies the azimuth delta to every downstream shot and recomputes positions and elevations recursively.</p>
 <div class="tip">This is the field fix for a bad backsight or wrong instrument reading.</div>`},
 

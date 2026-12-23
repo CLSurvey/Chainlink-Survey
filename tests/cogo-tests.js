@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.32 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.36 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -805,6 +805,145 @@ console.log('— 4.8.34: two-point deed fit preview, record scope and stale-job 
   sr(a,'(function(){const bp=_deedPlot.figures[0];_deedRotateAbout(bp.pobE,bp.pobN,2-(_deedPlot.rot||0));return 1})()');
   const sw2=J(a,'JSON.stringify({rot:_deedPlot.rot||0,az:'+AZ+'})');
   t('… typing swing 2° afterwards keeps the deed at 2°', near(sw2.rot,2,1e-9)&&near(+sw2.az,2,1e-9), sw2);
+}
+
+console.log('— 4.8.36: offsets on re-entry, vertical HD, ΔZ preview, Check Shot prism, repeated control —');
+{
+  const a=boot();
+  // Small stand-in DOM that keeps children and handlers, so the real buttons can be tapped
+  sr(a,`(function(){
+    const mk=()=>({children:[],style:{},dataset:{},className:"",textContent:"",_h:"",
+      classList:{add(){},remove(){},toggle(){},contains(){return false}},
+      get innerHTML(){return this._h}, set innerHTML(v){this._h=String(v);this.children=[];this._q={};},
+      appendChild(x){this.children.push(x);return x}, setAttribute(){}, getAttribute(){return null}, addEventListener(){}, focus(){}, remove(){},
+      querySelector(s){this._q=this._q||{};return s==="h2"||s===".sf-dz"||s===".sf-val.active"?(this._q[s]=this._q[s]||mk()):null}, querySelectorAll(){return []}});
+    const d0=document;
+    document=new Proxy({},{get:(t,k)=>k==="createElement"?mk:d0[k],set:()=>true});
+    window.__all=n=>[n].concat(...(n.children||[]).concat(n._q&&n._q.h2||[]).map(window.__all));
+    window.__tap=re=>{const b=window.__all(window.__m).find(x=>x.onclick&&re.test(x.textContent));if(!b)throw new Error("no button "+re);b.onclick();};
+    openModal=b=>{const m=mk();window.__m=m;b(m,()=>{});};
+    closeAllModals=()=>{}; plotPoints=()=>{}; updateStatus=()=>{}; zoomToPoints=()=>{}; takeShot=()=>{}; confirmDialog=(m,cb)=>cb(true);
+    return 1;})()`);
+  // One job per case: station #1 at E/N 10000, Z 100. answers: prompt label → typed value; anything else takes the default.
+  const JOB=(o={})=>`units="ft";surveyMode="${o.mode||'3D'}";distMode="${o.dist||'SD'}";hzMode="${o.hz||'az'}";bearingMode="az";rapidShots=false;
+    prismConstant=${o.prism||0};_ppmEnabled=${!!o.ppm};_ppmValue=${o.ppm||0};combinedScaleFactor=${o.csf||1};
+    points=[{Point:1,Easting:10000,Northing:10000,Elevation:100,Type:"Control",Flag:"",ih:5,_hiSet:true},{Point:50,Easting:10000,Northing:9900,Elevation:100,Type:"Control",Flag:""}];
+    plotConnections=[];recentShots=[];_snapshots=[];undoStack=[];currentPoint=points[0];pointCounter=2;_lastTHValue=5;
+    window.__al=[];alert=m=>{window.__al.push(String(m))};window.__res=[];showResult=(t,r,b)=>{window.__res.push({t,rows:(r||[]).map(x=>x.lbl+" "+x.val),b:b||[]})};
+    window.__ask=[];const ans=${JSON.stringify(o.ans||[])};
+    const pick=(l,d)=>{window.__ask.push(l);const h=ans.find(x=>new RegExp(x[0]).test(l));return h?h[1]:d;};
+    calculatorInput=(l,d,cb)=>cb(pick(l,d));bearingInput=(l,d,cb)=>cb(pick(l,d));
+    if(hzMode==="ar"){currentPoint.bsPt=50;}`;
+  const F=o=>JSON.stringify(Object.assign({pt:'2',desc:'X',az:'0.0000',dist:'100',va:'90.0000',th:'5',ih:'5',line:'none',offLat:'0',offVert:'0'},o));
+  const SHOOT=(o,m)=>`(function(){const f=${F(o)};if(hzMode==="ar")f._ar=true;_processShot(f,surveyMode==="3D",5,currentPoint);})();`;
+  const PT=n=>`(function(){const p=points.find(q=>q.Point===${n});return p?[p.Easting,p.Northing,p.Elevation]:null})()`;
+  const same=(p,q,tol=1e-9)=>Array.isArray(p)&&Array.isArray(q)&&p.every((v,i)=>near(v,q[i],tol));
+
+  // ── Re-enter Raw Reading keeps the offsets ──
+  const REENTER=(job,shot,extra='',after='')=>J(a,`(function(){${JOB(job)}${SHOOT(shot)}${extra}
+    const before=${PT(2)},kid0=${PT(3)};window.__res=[];_pointDetail(points.find(p=>p.Point===2));window.__tap(/Re-enter Raw Reading/);
+    ${after}const p=points.find(q=>q.Point===2);return JSON.stringify({before,after:${PT(2)},kid0,kid:${PT(3)},off:[p.LatOffset,p.VertOffset],al:window.__al});})()`);
+  let r=REENTER({},{offLat:'3',offVert:'2'});
+  t('re-enter with nothing changed: a 3 right / 2 up shot stays put', same(r.after,[10003,10100,102])&&same(r.before,r.after)&&r.off[0]===3&&r.off[1]===2, r);
+  r=REENTER({prism:-0.098,ppm:12.5,csf:0.9998},{az:'123.4530',va:'78.3015',dist:'412.377',offLat:'-2.5',offVert:'-1.25'});
+  t('… left / down, with prism, PPM and CSF', same(r.after,r.before)&&!r.al.length, r);
+  r=REENTER({dist:'HD',prism:-0.098},{az:'301.1005',va:'97.1540',dist:'88.41',offLat:'1.2',offVert:'0.4'});
+  t('… entered as HD', same(r.after,r.before)&&!r.al.length, r);
+  r=REENTER({mode:'2D'},{az:'210.3000',dist:'75.25',offLat:'-4'});
+  t('… 2D shot with a lateral offset', same(r.after,r.before)&&!r.al.length, r);
+  r=REENTER({hz:'ar'},{az:'95.3000',offLat:'3',offVert:'2'});
+  t('… angle-right shot', same(r.after,r.before)&&!r.al.length, r);
+  r=REENTER({},{va:'80.0000'});
+  t('… a shot without offsets still stays put', same(r.after,r.before)&&!r.al.length, r);
+  r=REENTER({ans:[['Inst reading','90.0000']]},{offLat:'3',offVert:'2'});
+  t('azimuth 0° → 90°: the offset turns with the shot', same(r.after,[10100,9997,102]), r);
+  r=REENTER({},{offLat:'3',offVert:'2'},'Object.assign(points.find(p=>p.Point===2),{Easting:10000,Northing:10100,Elevation:100});');
+  t('a point that already lost its offsets gets them back', same(r.after,[10003,10100,102]), r);
+  const KID='points.push({Point:3,Easting:10013,Northing:10120,Elevation:110,Type:"Shot",Flag:"",From:2,TrueAz:"26°33\'54\\"",HorizDist:22.36});';
+  const CHAIN=re=>`window.__res[0].b.find(b=>${re}.test(b.txt)).fn();`;
+  r=REENTER({},{offLat:'3',offVert:'2'},KID,CHAIN('/Rotate/'));
+  t('downstream shot does not move when nothing changed', same(r.kid,[10013,10120,110])&&same(r.after,r.before), r);
+  r=REENTER({ans:[['Inst reading','90.0000']]},{offLat:'3',offVert:'2'},KID,CHAIN('/Rotate/'));
+  t('0° → 90° with a chain: it turns 90° about the corrected point', same(r.after,[10100,9997,102])&&same(r.kid,[10120,9987,110],1e-6), r);
+  r=REENTER({ans:[['Inst reading','90.0000']]},{offLat:'3',offVert:'2'},KID,CHAIN('/Shift/'));
+  t('… shift only: it slides by the same amount', same(r.kid,[10110,10017,110]), r);
+
+  // ── HD with a vertical sight ──
+  const VERT=(job,f)=>J(a,`(function(){${JOB(job)}const f=${F(f)};const c=_shotFormCheck(f,true,currentPoint,false);
+    const tf=_twoFaceParse(Object.assign({},f),true,currentPoint);_processShot(f,true,5,currentPoint);
+    return JSON.stringify({c,tf,p:${PT(2)},al:window.__al,hi:currentPoint.ih});})()`);
+  for(const va of ['0.0000','180.0000']){
+    r=VERT({dist:'HD'},{va});
+    t('HD at VA '+parseInt(va)+'° is refused on the form, nothing stored', r.c&&r.c.field==='va'&&/horizontal distance/.test(r.c.msg)&&r.p===null&&r.al.length===1, r);
+    t('… and in a two-face shot', r.tf===null, r);
+  }
+  r=VERT({},{va:'0.0000'});
+  t('slope distance straight up is still a good shot', r.c===null&&same(r.p,[10000,10000,200])&&r.tf&&near(r.tf.sd,100,1e-12), r);
+  r=VERT({dist:'HD'},{va:'2.0000'});
+  t('HD on a steep sight still stores its HD', r.c===null&&r.p&&near(r.p[1],10100,1e-9)&&near(r.p[2],100+100/Math.tan(2*Math.PI/180),1e-7), r);
+
+  // ── ΔZ on the real shot form = the stored elevation change ──
+  const FORM=(job,f,store)=>J(a,`(function(){${JOB(job)}_shotForm("","none",${store||'undefined'});
+    const val=re=>window.__all(window.__m).map(x=>x._h||"").filter(h=>re.test(h)).pop();
+    const field=lbl=>{const box=window.__all(window.__m).find(x=>(x._h||"").includes(lbl)&&x.children.length);if(!box)throw new Error("no field "+lbl);box.children[0].onclick();};
+    const key=s=>{const pad=window.__all(window.__m).find(x=>x.className==="sf-numpad");for(const ch of s)pad.children.find(b=>b.textContent===ch).onclick();};
+    const f=${JSON.stringify(f)};
+    field("Dist ("+units+")");key(f.dist);field("Vertical Angle (VA)");key(f.va);
+    if(f.offVert){window.__tap(/^Offsets/);field("Vert Offset");key(f.offVert);}
+    const live=window.__m.querySelector(".sf-dz").textContent;
+    field("Vertical Angle (VA)");const drawn=(/class="sf-dz"[^>]*>([^<]*)</.exec(val(/sf-dz/))||[])[1];
+    return JSON.stringify({live,drawn});})()`);
+  const STORED=(job,f)=>{const q=J(a,`(function(){${JOB(job)}${SHOOT(f)}return JSON.stringify(${PT(2)});})()`);return Array.isArray(q)?q[2]-100:null;};
+  const TXT=z=>'ΔZ '+(z>=0?'+':'')+z.toFixed(3);
+  r=FORM({dist:'HD'},{dist:'100',va:'60.0000'});
+  t('ΔZ preview: HD 100 at 60° reads +57.735, typed and redrawn', r.live==='ΔZ +57.735'&&r.drawn==='ΔZ +57.735', r);
+  for(const [name,job,f] of [
+    ['HD with prism, PPM and vertical offset',{dist:'HD',prism:-0.098,ppm:40},{dist:'812.44',va:'71.2030',offVert:'1.75'}],
+    ['SD with prism, PPM and vertical offset',{prism:-0.098,ppm:40},{dist:'812.44',va:'71.2030',offVert:'1.75'}],
+    ['HD, reverse face, CSF',{dist:'HD',csf:0.9996},{dist:'250',va:'285.0000'}]]){
+    r=FORM(job,f); const z=TXT(STORED(job,f));
+    t('ΔZ preview = stored: '+name, r.live===z&&r.drawn===z, {r,z});
+  }
+  r=FORM({},{dist:'100',va:'60.0000'});
+  t('ΔZ preview: plain slope distance unchanged (+50.000)', r.live==='ΔZ +50.000'&&r.drawn==='ΔZ +50.000', r);
+  r=FORM({dist:'HD'},{dist:'100',va:'0.0000'});
+  t('ΔZ preview: no number for an HD straight up', r.live==='ΔZ —'&&r.drawn==='ΔZ —', r);
+  r=FORM({},{dist:'100',va:'60.0000',offVert:'2'},'function(){}');
+  t('ΔZ preview: a two-face shot stores no offset, so none is shown', r.live==='ΔZ +50.000'&&r.drawn==='ΔZ +50.000', r);
+
+  // ── Check Shot against a point stored from the same reading ──
+  const CHECK=(job,f)=>J(a,`(function(){${JOB(Object.assign({},job,{ans:[['Known Point','2'],['Instrument reading','0.0000'],['Measured HD|Slope distance',f.dist],['Vertical angle',f.va]]}))}
+    ${SHOOT(f)}window.__res=[];window.__ask=[];checkShot();const x=window.__res.slice(-1)[0];return JSON.stringify({rows:x&&x.rows,ask:window.__ask,al:window.__al});})()`);
+  const zero=q=>!!q.rows&&q.rows.some(x=>/^HD Error: [+-]0\.000 ft$/.test(x));
+  r=CHECK({dist:'HD',prism:0.1},{dist:'100',va:'30.0000'});
+  t('Check Shot, HD 100 at 30° with a +0.100 prism: no error against its own shot', zero(r)&&r.rows.some(x=>/Measured HD: 100\.050/.test(x)), r);
+  r=CHECK({dist:'HD',prism:-0.098,ppm:40,csf:0.9996},{dist:'612.5',va:'310.0000'});
+  t('… reverse face, PPM and CSF', zero(r), r);
+  r=CHECK({dist:'HD',prism:0.1},{dist:'100',va:'0.0000'});
+  t('… straight up is refused', !r.rows&&r.al.some(x=>/horizontal distance/.test(x)), r);
+  r=CHECK({dist:'HD'},{dist:'100',va:'30.0000'});
+  t('… no prism constant: no extra question', zero(r)&&!r.ask.some(x=>/Vertical angle/.test(x)), r);
+  r=CHECK({mode:'2D',prism:0.1},{dist:'100'});
+  t('… 2D unchanged', zero(r)&&!r.ask.some(x=>/Vertical angle/.test(x)), r);
+  r=CHECK({prism:0.1},{dist:'100',va:'30.0000'});
+  t('… 3D slope distance unchanged', zero(r), r);
+
+  // ── Azimuth + distance resection needs two controls ──
+  const RESECT=(b,az2,d2,more='')=>J(a,`(function(){${JOB({mode:'2D',ans:[['Known Point 1','1'],['Known Point 2',b],['Azimuth to #1:','0.0000'],['Azimuth to',az2],['to #1 ','100'],['Horizontal Dist',d2]]})}
+    ${more}_resection2pt();const x=window.__res[0];return JSON.stringify({rows:x&&x.rows,al:window.__al});})()`);
+  r=RESECT('1','0.0000','100');
+  t('az + distance resection: the same control twice is refused', !r.rows&&r.al.some(x=>/two different known points/.test(x)), r);
+  r=RESECT('60','0.0000','100','points.push({Point:60,Easting:10000.0004,Northing:10000,Elevation:0,Type:"Control",Flag:""});');
+  t('… and a second number on the same position', !r.rows&&r.al.some(x=>/two different known points/.test(x)), r);
+  r=RESECT('61','90.0000','300','points.push({Point:61,Easting:10300,Northing:9900,Elevation:0,Type:"Control",Flag:""});');
+  t('… two real controls still solve', r.rows&&r.rows.includes('Station N: 9900.0000')&&r.rows.includes('Station E: 10000.0000')&&!r.al.length, r);
+
+  // ── Inverse: a distance that reads 0.000 ──
+  const INV=dE=>J(a,`(function(){${JOB()}points[1]={Point:50,Easting:10000+${dE},Northing:10000,Elevation:103.5,Type:"Shot",Flag:""};_pickPoints=(n,l,cb)=>cb([points[0],points[1]]);cogoInverse();return JSON.stringify(window.__res[0].rows);})()`);
+  r=INV(0.0004);
+  t('Inverse: 0.0004 ft reads 0.000, so no azimuth or grade', r.includes('Azimuth: —')&&r.includes('Grade: —')&&r.includes('Horiz D: 0.000 ft'), r);
+  r=INV(0.0006);
+  t('… 0.0006 ft reads 0.001 and keeps them', r.includes('Azimuth: 90°00\'00"')&&r.includes('Horiz D: 0.001 ft')&&!r.includes('Grade: —'), r);
 }
 
 (async()=>{
