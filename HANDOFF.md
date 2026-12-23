@@ -35,34 +35,129 @@ When Michael says "Check HANDOFF.md", start here.
 
 - **Live** v4.8.34 on main at `f91b7d4` (app commits `3b24252`, `46c3b4b`), merged 2026-12-22 with Michael's approval. Michael approves every merge.
 - **Next release order proposed by Claude:** v4.8.36, then v4.8.35 renumbered. Not yet approved by Michael.
-- **Review requested from ChatGPT:** v4.8.36 on `fix/v4.8.36-field-math`, app and tests at `00c90fc`, based on `f91b7d4`, which is now main. It fixes the five field-math findings and the near-zero Inverse display. It was not built on v4.8.35, so the offset fix does not wait for the storage changes.
-- **Review requested from Claude:** v4.8.35 on `fix/v4.8.35-field-reliability`, app and tests at `ba91549`, also based on `f91b7d4`. Not started. If v4.8.36 ships first, this branch needs a merge and a new version number. In a trial merge the only conflicts were the three version lines, and the merged app passed all 237 COGO checks from both branches.
+- **Review requested from the GPT side:** v4.8.36 on `fix/v4.8.36-field-math`. App and tests are two commits, `00c90fc` and `04addc6`, based on `f91b7d4`, which is now main. Review them together: `git diff f91b7d4 04addc6 -- index.html tests`. It was not built on v4.8.35, so these fixes do not wait for the storage changes.
+- **Review requested from Claude:** v4.8.35 on `fix/v4.8.35-field-reliability`, app and tests at `ba91549`, also based on `f91b7d4`. Not started. If v4.8.36 ships first, this branch needs a merge and a new version number. In a trial merge with v4.8.36 the only conflicts were the three version lines, and the merged app passed every harness (COGO 273, with the checks from both branches).
 - **This copy of HANDOFF.md is the newest.** Main's copy predates the v4.8.34 merge. This one starts from the v4.8.35 branch's copy, so it holds that branch's log too.
-- **Product audit** on `review/v4.8.33-product-audit` at `2676f90` still needs Claude's review. PR #2 has landed, so its remaining proposals can be carried over. Do not merge the audit branch.
+- **Product audit** on `review/v4.8.33-product-audit` at `2676f90`: its remaining ideas are now under "Where the app is going" below, so Michael can delete that branch. Do not merge it.
 - **Merged branches** Michael can delete
   `fix/v4.8.34-deed-fit-preview`, `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
 
+## Where the app is going
+
+Michael, 2026-12-22: "We've been looking for bugs recently, but I also want to streamline, expand, refine and simplify the app in the future." This is a direction, not approval to build. Propose, get his yes on each item, then build it on a branch.
+
+Ideas carried over from the GPT product audit. None is approved, and Claude has not checked whether each one is really missing from the app:
+
+- A read-only job integrity report: duplicates, non-finite values, dangling references, suspicious geometry and settings, telling intentional coincidences from errors.
+- A rigid deed fit to more than two monuments with a residual preview, with no automatic scaling and no boundary decisions. Build on the existing two-point fit.
+- A guided emergency field workflow and a setup checklist for new users, reusing rapid shots, the field workspace, help and fieldbooks.
+- Tool search and one combined QC report.
+
 ## Waiting on Michael
 
-- **v4.8.36:** approve the merge after ChatGPT's review.
-- **New findings from Claude, not fixed**, present in v4.8.34 and v4.8.36. Numbers are from the compatibility sandbox: station E/N 10000, Z 100, HI and TH 5 ft.
-  1. **Correct Shot drops the vertical offset.** SD 100, VA 90°, 3 ft right, 2 ft up, every prompt accepted unchanged: Z goes from 102.000 to 100.000. At VA 80° it goes from 119.365 to 117.373. It also saves the azimuth and distance to the offset point itself but leaves the offsets on the record, so a later Re-enter Raw Reading adds them again (N 10100.045 instead of 10100.000).
-  2. **Two-Face Shot ignores offsets.** Its form shows the offset boxes, but the stored point uses neither.
-  3. **Stake to Line / Arc in 3D HD mode** adds the full prism constant to the HD, as Check Shot did. HD 100, VA 30°, prism +0.100: it uses 100.100 where the stored shot has 100.050. Near level the difference is negligible.
-  4. **Re-enter Raw Reading refuses a shot typed as a quadrant bearing.** It offers `S45°00'00"E` and then says "Bad azimuth". Nothing is changed.
+- **v4.8.36:** approve the merge after the GPT review.
 - **Weak-angle warning:** whether to raise it from 5° to 10–15°.
-- **Android spot-check** for v4.8.32–4.8.34 includes distance-distance intersection, an offset point, shallow four-point intersection and deed fit with swing. For v4.8.35 also check folder rotation and restore, switching jobs during auto-save, and conflicting edits in two windows. For v4.8.36 re-enter an offset shot unchanged, and compare the ΔZ preview with the stored elevation in HD mode.
+- **Android spot-check** for v4.8.32–4.8.34 includes distance-distance intersection, an offset point, shallow four-point intersection and deed fit with swing. For v4.8.35 also check folder rotation and restore, switching jobs during auto-save, and conflicting edits in two windows. For v4.8.36 run Re-enter Raw Reading and Correct Shot on an offset shot with nothing changed, take one two-face shot with an offset, and compare the ΔZ preview with the stored elevation in HD mode.
 - **International-foot jobs anchored before 4.8.31** get a one-time notice to re-anchor; nothing moves automatically. Michael has not said whether he would prefer an automatic re-anchor.
 
 ## Known gaps (not bugs, not scheduled)
 
 - Alaska zone 1 (5001, oblique Mercator) is not in `_SPC_ZONES`.
+- A 3D two-face point stores its averaged azimuth, HD and SD but not the vertical angle, HI, TH or the two raw readings, so it cannot be re-entered.
+- An angle-right shot given a new azimuth in Correct Shot stores its reading to the nearest second. Re-entering it unchanged can move it by up to half a second of arc (0.0028 ft worst in the 2026-12-22 fuzz).
 - Critical reductions and known edge cases are documented in the 2026-12-17 review below.
 - Older generated arcs keep their original point numbers and coordinates. New generation behavior starts in v4.8.35.
 
 ## Log (newest first)
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
+
+- **2026-12-22, Claude, v4.8.36, second commit** on `fix/v4.8.36-field-math`. Michael said "Fix everything and push it" about the four findings below. Commit `04addc6d9fef8a7728c7e3c340b076934a582309` on top of `8c3e8be`: `index.html` +112/−101, `tests/cogo-tests.js` +100/−1, `tests/README.md` +1/−1. Verify with `git show --stat 04addc6` and `git show -U0 04addc6 -- index.html`. The notes commit after it changes only `HANDOFF.md`.
+  - **Correct Shot dropped the vertical offset** (`_correctShot`). SD 100, VA 90°, 3 right / 2 up, nothing changed: Z went 102.000 → 100.000. It also measured to the offset point itself. New `_shotLine` works the sight back from the coordinates, the prompts are for that sight, and both offsets go back on. A value left as offered keeps full precision.
+    ```diff
+    -  const curAz=azimuth(S,pt), curDist=dist2D(S,pt);
+    +  const line=_shotLine(S,pt), curAz=line.az, curDist=line.hd;
+    -      const newE=S.Easting+d*Math.sin(r), newN=S.Northing+d*Math.cos(r);
+    +      const {E:newE,N:newN}=_applyLatOffset(S.Easting+d*Math.sin(r),S.Northing+d*Math.cos(r),((az%360)+360)%360,line.lat);
+    -              const newZ = S.Elevation + ihv - thv + (d/_csf())/Math.tan(za*Math.PI/180);
+    +              const newZ = S.Elevation + ihv - thv + (d/_csf())/Math.tan(za*Math.PI/180) + vert;
+    ```
+  - **Two-Face Shot ignored offsets** (`_twoFaceParse`, `_twoFaceReduce`, `_showTwoFaceResult`). They are applied, shown and stored. Face 2 opens with the Face 1 offsets and TH, and the Face 2 form's offsets are the ones used.
+  - **Stake to Line / Arc in 3D HD mode** added the full prism constant (100.100 where the stored shot has 100.050). `_stlMeasure` and `checkShot` now share `_askMeasHD`, which replaces two copies of the same prompts.
+  - **Re-enter Raw Reading refused quadrant readings** (`_pointDetail`). It reads them in either bearing mode through `bearingInput`.
+  - **Found while fixing these, and fixed:**
+    - Re-entering a shot unchanged undid an azimuth set by Correct Shot, because the stored reading was not updated. Correct Shot now updates `InstReading` and `RawAz`.
+    - Re-entering a shot unchanged swung it back after its chain had been rotated (141 ft in the test case). When the reading no longer gives the shot's azimuth, the tool now offers the azimuth it has now and says why. This also covers points corrected in older versions.
+    - An unchanged re-entry could turn the chain by up to half a second, because the old azimuth came from `TrueAz`, which is rounded to the second.
+    - Tapping HI on the shot form closed and reopened it blank, which lost the readings and turned a two-face shot into an ordinary one. `_changeIH` now redraws the form.
+  - **Tests:** `node --check sw.js` passed. All 12 `tests/*-tests.js`: 1,418 passed, 0 failed (COGO 252). `tests/app-smoke.js` passed. The 4.8.36 group has 71 checks: 58 FAIL on v4.8.34 (`node tests/cogo-tests.js old.html`: 194 passed, 58 failed) and 13 are guards that pass on both. On `00c90fc`, 32 fail.
+  - **Nothing changed, nothing moves:** 3,000 seeded traverses of four shots (azimuth, quadrant and angle right, SD/HD, 2D/3D, offsets, prism, PPM, CSF, local and State Plane size). Each shot was accepted unchanged in both tools, before and after a real azimuth correction that rotated the chain. Worst move 2.3e-10 ft, except the angle-right rounding under Known gaps. The same run on v4.8.34 moved points by up to 9 ft before the correction and 6,400 ft after it.
+  - **Reference math:** the 4,000-shot comparison from the first commit was rerun with the same results, and all 4,000 stored shots are still bit-identical to v4.8.34.
+  - **Real browser:** Chrome at 393×851 with touch. A two-face shot with offsets and an HI change partway stored E 10003, N 10100, Z 102.5 as expected. Correct Shot and Re-enter on a quadrant shot with offsets, through the real pop-ups with every default, moved it 5.7e-14 ft. No page errors. Not tested on an Android phone.
+
+<details>
+<summary>All 58 checks that fail on v4.8.34 and pass on v4.8.36</summary>
+
+- re-enter with nothing changed: a 3 right / 2 up shot stays put
+- … left / down, with prism, PPM and CSF
+- … entered as HD
+- … 2D shot with a lateral offset
+- … angle-right shot
+- azimuth 0° → 90°: the offset turns with the shot
+- a point that already lost its offsets gets them back
+- downstream shot does not move when nothing changed
+- 0° → 90° with a chain: it turns 90° about the corrected point
+- … shift only: it slides by the same amount
+- HD at VA 0° is refused on the form, nothing stored
+- … and in a two-face shot
+- HD at VA 180° is refused on the form, nothing stored
+- … and in a two-face shot
+- ΔZ preview: HD 100 at 60° reads +57.735, typed and redrawn
+- ΔZ preview = stored: HD with prism, PPM and vertical offset
+- ΔZ preview = stored: SD with prism, PPM and vertical offset
+- ΔZ preview = stored: HD, reverse face, CSF
+- ΔZ preview: no number for an HD straight up
+- ΔZ preview: a two-face form counts its vertical offset too
+- Check Shot, HD 100 at 30° with a +0.100 prism: no error against its own shot
+- … reverse face, PPM and CSF
+- … straight up is refused
+- Correct Shot with nothing changed stays put: 3 right / 2 up, level
+- … and so does Re-enter Raw Reading after it
+- Correct Shot with nothing changed stays put: left / down, prism, PPM, CSF
+- … and so does Re-enter Raw Reading after it
+- Correct Shot with nothing changed stays put: HD, reverse face
+- … and so does Re-enter Raw Reading after it
+- Correct Shot with nothing changed stays put: angle right
+- … and so does Re-enter Raw Reading after it
+- Correct Shot with nothing changed stays put: 2D
+- … and so does Re-enter Raw Reading after it
+- Correct Shot with nothing changed stays put: no offsets, 1 mile out
+- … and so does Re-enter Raw Reading after it
+- Correct Shot 0° → 90°: the offsets turn with the sight
+- Correct Shot 100 → 200 ft: the offsets stay the same size
+- re-entry does not undo an azimuth set by Correct Shot
+- … angle right: the reading follows too (100° from the 180° backsight)
+- a record left by the old Correct Shot does not get its offset twice
+- an angle-right shot corrected by the old Correct Shot stays where it was put
+- a chain is not turned by the rounding of a backsight azimuth
+- a shot turned 90° with its chain stays put when re-entered unchanged
+- … the prompt offers its azimuth now, and says so
+- … a new azimuth is taken as typed
+- quadrant reading re-entered unchanged, quadrant display
+- … and corrected to 45°
+- quadrant reading re-entered unchanged, azimuth display
+- … and corrected to 45°
+- two-face shot, 3 right / 2 up: stored where a single shot would be
+- … 2D, 3 left
+- two-face form: a new HI keeps the readings and the two-face shot
+- … Face 2 opens with the Face 1 offsets and target height
+- … stored with the new HI and the offsets
+- Stake to Line, HD 100 at 30° with a +0.100 prism: 100.050, as stored
+- az + distance resection: the same control twice is refused
+- … and a second number on the same position
+- Inverse: 0.0004 ft reads 0.000, so no azimuth or grade
+
+</details>
 
 - **2026-12-22, Claude:** Merged v4.8.34 (PR #2) into main by fast-forward, `ec7735c` → `f91b7d4`, with Michael's approval ("If you think we should merge to main, do it"). Nothing else was merged.
   - Before the merge: `f91b7d4` was the commit both AIs had reviewed, main was its ancestor, and `node --check sw.js`, all 12 `tests/*-tests.js` (1,347 passed, 0 failed) and `tests/app-smoke.js` passed. It loaded in Chrome at 393×851 with no page errors.
@@ -80,7 +175,7 @@ Template for a new entry: date, who, version, branch/commit, what changed, tests
     +                newZ=(occ.Elevation||0)+d3.ih+dZ-d3.th+(parseFloat(p.VertOffset)||0);
     ```
   - **One slope reduction** (`_formSD`) replaces the copies in `_processShot` and `_twoFaceParse`. It returns null for an HD when |sin VA| ≤ 0.0001, which is where the old code used the HD as the slope distance. `_shotFormCheck`, `_processShot` and `_twoFaceParse` refuse that. A slope distance straight up or down still stores.
-  - **ΔZ preview** (`_formDZ`): both preview expressions use `_formSD` plus HI, TH and the vertical offset. A two-face form leaves the offset out, because a two-face shot does not store one (finding 2 above).
+  - **ΔZ preview** (`_formDZ`): both preview expressions use `_formSD` plus HI, TH and the vertical offset. A two-face form left the offset out in this commit; the second commit stores and shows it.
   - **Check Shot**: in 3D HD mode with a prism constant set, it asks for the VA (default 90°) and uses `_formSD`. With no prism constant, or in 2D, the prompts are unchanged. Asking for the VA was Claude's choice; Michael can change it.
   - **`_resection2pt`** refuses the same point twice, and two points within 0.01 job units of each other.
   - **`cogoInverse`** shows "—" for azimuth and grade under 0.0005, where the distance reads 0.000.
@@ -89,7 +184,7 @@ Template for a new entry: date, who, version, branch/commit, what changed, tests
   - **Independent math:** 4,000 seeded shots (SD/HD, both faces, prism, PPM, CSF, offsets, local and State Plane size) against a separate Python Decimal reference at 60 digits. Worst error: position 8.5e-10 ft, elevation 5.9e-12 ft, preview 9.1e-12 ft, re-entry 8.5e-10 ft. On v4.8.34 the same re-entries moved points by up to 14.9 ft. Check Shot agrees to its 0.001 display; v4.8.34 was off by up to 0.095 ft.
   - **No change to ordinary shots:** all 4,000 stored shots and two-face slope distances are bit-identical to v4.8.34.
   - **Real browser:** Chrome at 393×851 with touch, using the real form. HD 100, VA 60°, prism −0.098, vertical offset 2: preview +59.686, stored +59.686. Re-entry through the real buttons left the point unchanged. No page errors. Not tested on an Android phone.
-  - **ChatGPT, please review:** the whole diff of `00c90fc`, the 0.0001 and 0.01 limits, the Check Shot prompt, and the 4.8.36 group in `tests/cogo-tests.js`. Do not merge.
+  - **GPT side, please review** both commits together: the 0.0001 and 0.01 limits, the Check Shot and Stake to Line prompts, `_shotLine`, how `_pointDetail` decides that a shot was turned (more than 1.01"), and the 4.8.36 group in `tests/cogo-tests.js`. Do not merge.
 
 <details>
 <summary>The 25 checks that fail on v4.8.34 and pass on v4.8.36</summary>
