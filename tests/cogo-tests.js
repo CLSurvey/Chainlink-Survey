@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.38 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.39 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -1184,6 +1184,99 @@ console.log('— 4.8.36: offsets on re-entry, vertical HD, ΔZ preview, Check Sh
   // Scaling the job
   u=run38({},{dist:'1000',offLat:'3'},`say(['Scale factor','0.9996'],['Scale about','1']);cogoScale();say();const b=xyz(p);raw();correct();const c=xyz(p);say(['Slope Dist','1001']);raw();return [b,c,p.HorizDist,p.SlopeDist,Q()];`);
   t('scaled by 0.9996: unchanged stays, SD 1000 → 1001 gives HD 1000.5996',u.out&&same(u.out[0],u.out[1],1e-9)&&near(u.out[2],1001*0.9996,1e-8)&&u.out[3]===1001,u);
+
+  console.log('— 4.8.39: shot corrections after moves, mixed records and undo —');
+  const run39=(job,f,body)=>run38(job,f,`
+    const use=()=>PICK(/Use the readings/), stay=()=>PICK(/Leave it there/),
+      hd=()=>PICK(/^HD /), sd=()=>PICK(/^SD /), saved=()=>[p.HorizDist,p.SlopeDist,p.Elevation],
+      north=()=>{S.Northing+=5};
+    ${body}`);
+  const north60={va:'60.0000'}, rad60=Math.sqrt(3)/2;
+  u=run39({hz:'ar'},{az:'180'},`
+    delete S.bsPt;S.bsAz=180;S.Easting+=0.2;say(['Angle right','181']);raw();
+    const asked=use();return [asked,p.BSAz,p.Easting,p.Northing];`);
+  t('sideways station edit asks before AR 181 and keeps BS 180',u.out&&u.out[0]&&same(u.out.slice(1),[180,10000.2+100*Math.sin(Math.PI/180),10000+100*Math.cos(Math.PI/180)],1e-8),u);
+  u=run39({hz:'ar'},{az:'180'},`
+    delete S.bsPt;S.bsAz=180;S.Easting+=0.2;S.Elevation+=5;correct();
+    const rows=last().rows;use();return [rows,p.BSAz,...xyz(p)];`);
+  t('raised and shifted station shows the full horizontal gap',u.out&&u.out[0].some(s=>s.includes('0.200 ft'))&&same(u.out.slice(1),[180,10000.2,10100,105],1e-8),u);
+  u=run39({}, {},`p.Easting=10100;p.Northing=10000;raw();return [use(),...xyz(p)];`);
+  t('manually edited point at the same radius can return to its readings',u.out&&u.out[0]&&same(u.out.slice(1),[10000,10100,100]),u);
+  u=run39({}, {},`currentPoint=p;p.ih=5;${SHOOT({pt:'3'})}
+    _bowditchAdjust([S,p,points.find(q=>q.Point===3)],0,-.4,200,{Point:90});
+    say(['Horiz Distance','110']);raw();const asked=use();PICK(/This Point Only/);return [asked,p.Easting,p.Northing];`);
+  t('Bowditch cross-track adjustment is not mistaken for a turn',u.out&&u.out[0]&&same(u.out.slice(1),[10000,10110]),u);
+  for(const go of ['raw','correct']){
+    u=run39({},{dist:'3000'},`rot('180.0001');north();${go}();use();return xyz(p);`);
+    t(go+': keep a one-second rotation after moving the station',same(u.out,[10000+3000*Math.sin(Math.PI/648000),10005+3000*Math.cos(Math.PI/648000),100],1e-8),u);
+    u=run39({},{dist:'3000'},`rot('180.00006');rot('180.00012');north();${go}();use();return xyz(p);`);
+    t(go+': retain fractional seconds through two rotations',same(u.out,[10000+3000*Math.sin(1.2*Math.PI/648000),10005+3000*Math.cos(1.2*Math.PI/648000),100],1e-8),u);
+    u=run39({},north60,`${HALF} ${go}();const picked=hd();say(['[Vv]ertical angle','45']);raw();return [picked,p.ShotInput,...saved()];`);
+    t(go+': HD selected as measured stays fixed through a later VA change',u.out&&u.out[0]&&u.out[1]==='HD'&&same(u.out.slice(2),[90,90*Math.SQRT2,190],1e-8),u);
+    for(const choice of ['hd','sd']){
+      u=run39({},north60,`${HALF} north();${go}();stay();const picked=${choice}();const a=[picked,p.ShotInput,...xyz(p),...saved()];
+        raw();stay();return [a,!/Disagree/.test(Q()||'')];`);
+      const want=choice==='hd'?[90,90/rad60,150]:[100*rad60,100,150];
+      t(go+': keep current position and repair '+choice.toUpperCase()+' conflict once',u.out&&u.out[1]&&u.out[0][0]&&u.out[0][1]===choice.toUpperCase()&&same(u.out[0].slice(2),[10000,10090,150,...want],1e-8),u);
+    }
+    u=run39({},north60,`delete p.HorizDist;north();${go}();const ok=use();return [ok,p.Northing,...saved()];`);
+    t(go+': missing HD recovered from SD before station comparison',u.out&&u.out[0]&&same(u.out.slice(1),[10005+100*rad60,100*rad60,100,150],1e-8),u);
+    u=run39({},north60,`say(['Scale factor','1.02'],['Scale about','1']);cogoScale();say();const b=xyz(p);
+      ${go}();return [!last()?.t.includes('Disagree'),...saved(),...b];`);
+    t(go+': a single intentionally scaled shot keeps the 1.02 factor',u.out&&u.out[0]&&same(u.out.slice(1),[102*rad60,100,150,10000,10000+102*rad60,150],1e-8),u);
+    u=run39({},{va:'30.0000'},`delete p.ShotCSF;delete p.ShotInput;p.HorizDist=50.25;p.Northing=10050.25;
+      say(['Horiz Distance|Corrected horiz','51']);${go}();const picked=hd();return [picked,p.ShotCSF,p.Elevation];`);
+    t(go+': old typed HD 50.25 is not proof of scale 1.005',u.out&&u.out[0]&&same(u.out.slice(1),[1,100+51*Math.sqrt(3)],1e-8),u);
+  }
+  for(const th of [5,-4]){
+    u=run39({},{...north60,th:String(th)},`north();say(['Target height',String(${th}+1)]);correct();stay();const a=saved();say();raw();stay();return [a,Q()];`);
+    t('Leave + TH '+th+' to '+(th+1)+' changes Z by one foot only',u.out&&same(u.out[0],[100*rad60,100,154-th],1e-8)&&!/Disagree/.test(u.out[1]),u);
+  }
+  u=run39({}, {},`currentPoint=p;p.ih=5;${SHOOT({pt:'3',...north60})}
+    say(['Corrected horiz','105']);correct();PICK(/This Point Only/);const q=points.find(z=>z.Point===3);
+    say(['Target height','6']);_correctShot(q,p);stay();return [q.Elevation,q.HorizDist,q.SlopeDist];`);
+  t('This Point Only then Leave keeps the child distances',same(u.out,[149,100*rad60,100],1e-8),u);
+  u=run39({dist:'HD'},north60,`north();say(['Vertical angle','45']);raw();stay();return saved();`);
+  t('Leave then VA change holds measured HD on an HD shot',same(u.out,[100,100*Math.SQRT2,200],1e-8),u);
+  for(const va of [0,180]){
+    u=run39({},{...off,va:String(va)},`S.Elevation+=5;correct();use();return [p.Easting,p.Northing,p.Elevation,p.SlopeDist];`);
+    t('Correct Shot accepts vertical SD with offsets at VA '+va,same(u.out,[10003,10000,va?7:207,100],1e-8)&&!u.al.length,u);
+  }
+  u=run39({},north60,`delete p.SlopeDist;say(['Target Height','6']);raw();return saved();`);
+  t('missing SD is recovered from HD and VA, never copied from HD',same(u.out,[100*rad60,100,149],1e-8),u);
+  u=run39({hz:'ar'},{az:'20'},`delete p.BSAz;const prev=JSON.stringify(p);say(['Corrected azimuth','40']);correct();return prev===JSON.stringify(p);`);
+  t('Correct Shot stops on a missing AR backsight',u.out===true&&u.al.some(s=>/backsight/i.test(s)),u);
+  u=run39({},north60,`delete p.SlopeDist;delete p.HorizDist;const before=JSON.stringify(p);say(['Target Height','6']);raw();return before===JSON.stringify(p);`);
+  t('both distances missing stops the edit without overwriting a shot',u.out===true&&u.al.length===1,u);
+  u=run39({}, {},`for(let i=0;i<20;i++){const f=${F({})};f.pt=String(i+3);_processShot(f,true,5,S);}
+    const n=points.length;_jobAdjustStart(true);_jobRotateAbout(10000,10000,10);_jobAdjustEnd(false);undo();
+    const after=points.length;redo();return [n-after,points.length-n];`);
+  t('cancel at full undo depth preserves the previous shot and redo history',same(u.out,[1,0]),u);
+
+  u=run39({hz:'ar'},{az:'0'},`S.Easting+=.2;say(['Angle right','1']);raw();const asked=use();return [asked,p.BSAz,p.Easting];`);
+  t('a shot on the point backsight cannot prove a job rotation',u.out&&u.out[0]&&same(u.out.slice(1),[180,10000.2-100*Math.sin(Math.PI/180)],1e-8),u);
+  u=run39({},{offLat:'3'},`rot('270');S.Northing-=3;correct();const asked=use();return [asked,...xyz(p)];`);
+  t('station shift by exactly the offset after a turn still asks',u.out&&u.out[0]&&same(u.out.slice(1),[10100,9994,100],1e-8),u);
+  u=run39({},north60,`say(['Scale factor','1.02'],['Scale about','1']);cogoScale();say();
+    _jobFileAsNew=true;_parseCSV(_buildCSV(),'Scale.csv');const q=points.find(x=>x.Point===2);
+    say(['Slope Dist','101']);raw(q);return [q.HorizDist,q.Elevation];`);
+  t('deliberate scale survives a CSV restore and SD edit',same(u.out,[101*1.02*rad60,150.5],1e-8),u);
+  for(const [h,cache] of [[50.123456,false],[50.25,true]]){
+    u=run39({},{va:'30'},`delete p.ShotInput;delete p.ShotCSF;p.HorizDist=${h};p.Northing=10000+${h};
+      if(${cache})p.ShotCSF=${h}/50;say(['Corrected horiz','51']);correct();const asked=hd();return [asked,p.Elevation];`);
+    t('legacy HD '+h+' without trustworthy scale asks before correction',u.out&&u.out[0]&&near(u.out[1],100+51*Math.sqrt(3),1e-8),u);
+  }
+  for(const field of ['SlopeDist','HorizDist']){
+    u=run39({},north60,`delete p.ShotCSF;delete p.${field};combinedScaleFactor=.9996;
+      const before=JSON.stringify(p);say(['Target Height','6']);raw();return before===JSON.stringify(p);`);
+    t('missing '+field+' with no corroborated scale stops safely',u.out===true&&u.al.length===1,u);
+  }
+
+  u=run39({csf:1.02},north60,`combinedScaleFactor=1;say(['Slope Dist','101']);raw();return saved();`);
+  t('an explicitly entered shot scale of 1.02 survives a job factor change',same(u.out,[101*1.02*rad60,101,150.5],1e-8),u);
+  u=run39({},north60,`${HALF}raw();hd();_jobFileAsNew=true;_parseCSV(_buildCSV(),'Choice.csv');
+    const q=points.find(x=>x.Point===2);say(['Corrected vertical','45']);_correctShot(q,points[0]);return [q.ShotInput,q.HorizDist,q.Elevation];`);
+  t('chosen HD survives CSV reload and Correct Shot VA edit',u.out&&u.out[0]==='HD'&&same(u.out.slice(1),[90,190],1e-4),u);
 
   // Last: this one replaces openModal
   const pin=J(a,`(function(){${JOB()}const imgs=[],ends=[];let done=0;
