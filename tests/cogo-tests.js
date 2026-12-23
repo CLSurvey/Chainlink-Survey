@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.39 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.40 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -1277,6 +1277,28 @@ console.log('— 4.8.36: offsets on re-entry, vertical HD, ΔZ preview, Check Sh
   u=run39({},north60,`${HALF}raw();hd();_jobFileAsNew=true;_parseCSV(_buildCSV(),'Choice.csv');
     const q=points.find(x=>x.Point===2);say(['Corrected vertical','45']);_correctShot(q,points[0]);return [q.ShotInput,q.HorizDist,q.Elevation];`);
   t('chosen HD survives CSV reload and Correct Shot VA edit',u.out&&u.out[0]==='HD'&&same(u.out.slice(1),[90,190],1e-4),u);
+
+  console.log('— 4.8.40: jobs rotated by an older version, unreadable VA, whole-second azimuths —');
+  // Rotate / Align up to 4.8.37 turned the points 90° and left the records alone
+  const OLDTURN="for(const z of points){const dE=z.Easting-10000,dN=z.Northing-10000;z.Easting=10000+dN;z.Northing=10000-dE;}for(const z of points)delete z.ShotAz;";
+  for(const go of ['raw','correct']){
+    u=run39({},{az:'45.0000',va:'80.0000'},`${OLDTURN}const b=xyz(p);${go}();const x=last(),rows=x.rows.join('|'),t=x.b.map(z=>z.txt);x.b[0].fn();return [rows,t,b,xyz(p)];`);
+    t(go+': job rotated by an older version: the question says so and the first button moves nothing',u.out&&/rotated/.test(u.out[0])&&/90°00/.test(u.out[0])&&/^Job was rotated/.test(u.out[1][0])&&u.out[1].some(z=>/^Use the readings/.test(z))&&u.out[1].some(z=>/^Leave it there/.test(z))&&same(u.out[2],u.out[3],0),u);
+    u=run39({},{az:'45.0000',va:'60.0000'},`${OLDTURN}say(['Horiz Dist|Corrected horiz','90']);${go}();const y=PICK(/^Job was rotated/);say();window.__res=[];raw();return [y,xyz(p),p.TrueAz,Q()===undefined];`);
+    t(go+': … HD 90 then follows the rotated direction, and it does not ask again',u.out&&u.out[0]&&same(u.out[1],[10000+90*Math.SQRT1_2,10000-90*Math.SQRT1_2,100+90/Math.sqrt(3)],1e-8)&&u.out[2]==='135°00\'00"'&&u.out[3],u);
+  }
+  u=run39({hz:'ar'},{az:'95.3000'},`delete S.bsPt;delete p.BSPt;S.bsAz=180;${OLDTURN}const b=xyz(p);window.__ask=[];say(['Angle right','96.3000']);raw();const y=PICK(/^Job was rotated/);return [y,window.__ask[0],r6(Math.hypot(p.Easting-b[0],p.Northing-b[1])),p.BSAz];`);
+  t('typed backsight in a rotated old job: AR 95°30\' → 96°30\' moves 1.745 ft, not 140',u.out&&u.out[0]&&/was 95\.3000/.test(u.out[1])&&near(u.out[2],r6(200*Math.sin(Math.PI/360)),1e-5)&&near(u.out[3],270,1e-6),u);
+  u=run39({},{},`north();raw();const x=last();return [x.rows.join('|'),x.b[0].txt,x.b.some(z=>/^Job was/.test(z.txt))];`);
+  t('station corrected along the line: no rotation offered, readings first, the wording covers rotated jobs',u.out&&/if the job was rotated, scaled or adjusted/.test(u.out[0])&&/^Use the readings/.test(u.out[1])&&u.out[2]===false,u);
+  for(const go of ['raw','correct']){
+    u=run39({},{...off,va:'90.0000'},`p.ZenithAngle='90.6000';const b=JSON.stringify(p);${go}();const kept=b===JSON.stringify(p),n=window.__al&&window.__al.length;say(['[Vv]ertical angle','91.0000']);${go}();return [kept,p.ZenithAngle,...xyz(p)];`);
+    t(go+': a saved VA of 90.6000 can be typed again, and left alone changes nothing',u.out&&u.out[0]&&u.out[1]==='91.0000'&&same(u.out.slice(2),[10003,10000+100*Math.sin(91*Math.PI/180),102+100*Math.cos(91*Math.PI/180)],1e-8),u);
+  }
+  // A chain turned by an older version kept its azimuth to the whole second
+  u=run39({},{az:'40.0000',dist:'3000'},`const r=(40+10/3600+0.4/3600)*Math.PI/180;p.Easting=10000+3000*Math.sin(r);p.Northing=10000+3000*Math.cos(r);p.TrueAz='40°00\\'10"';delete p.ShotAz;
+    say(['Horiz Dist','3010']);raw();return [Q()===undefined,p.Easting-(10000+3010*Math.sin(r)),p.Northing-(10000+3010*Math.cos(r))];`);
+  t('whole-second azimuth from an older version: a new distance stays on the line of the point',u.out&&u.out[0]&&same(u.out.slice(1),[0,0],1e-8),u);
 
   // Last: this one replaces openModal
   const pin=J(a,`(function(){${JOB()}const imgs=[],ends=[];let done=0;

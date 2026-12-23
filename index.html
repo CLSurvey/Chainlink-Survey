@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.39">
+<meta name="application-name" content="ChainLink-v4.8.40">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.39</title>
+<title>ChainLink Survey v4.8.40</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.39";
+const APP_VERSION = "4.8.40";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -5571,9 +5571,13 @@ function _shotBasis(S,p,go){
   const lat=Number(p.LatOffset)||0, vert=Number(p.VertOffset)||0, z=p.Elevation||0;
   const ar=p.HzMode==="AR", rd=_anyAz(p.InstReading), line=_shotLine(S,p);
   if(ar&&!Number.isFinite(p.BSAz))return alert("Original backsight not found. Nothing changed.");
-  const za=parseDMS(String(p.ZenithAngle||"")), hasVA=!!p.ZenithAngle;
-  if(hasVA&&(!Number.isFinite(za)||za<0||za>=360||!Number.isFinite(p.IH)||!Number.isFinite(p.TH)))
-    return alert("Check the saved VA, HI and TH. Nothing changed.");
+  // 4.8.40: Re-enter Raw Reading saved a slip like 90.6000 before 4.8.37. Such a VA says nothing
+  // about the shot, but the tools still open so it can be typed again; Z then starts at the station.
+  const za=parseDMS(String(p.ZenithAngle||"")), hasVA=!!p.ZenithAngle&&za>=0&&za<360;
+  if(p.ZenithAngle&&(!Number.isFinite(p.IH)||!Number.isFinite(p.TH)))
+    return alert("Check the saved HI and TH. Nothing changed.");
+  if(p.ZenithAngle&&!hasVA&&!(p.SlopeDist>0))
+    return alert("Cannot recover these 3D distances. Check the original observation. Nothing changed.");
   const rad=(za>180?360-za:za)*RAD, sin=Math.sin(rad), cos=Math.cos(rad);
   const agreed=_shotScale(p), scale=agreed===null?_csf():agreed;
   let hd=p.HorizDist, sd=p.SlopeDist;
@@ -5629,7 +5633,10 @@ function _shotBasis(S,p,go){
   if(line&&lat&&!Number.isFinite(p.ShotAz)&&!p.ShotInput&&!_sameAz(b.az,azR,0.50001)&&off(at(b.az,hd,0))<=tol&&off(at(b.az,hd,lat))>tol){
     b.az=line.az;b.hd=line.hd;
   }
-  b.turned=!_sameAz(b.az,b.ref+rd,!ar&&!isNaN(parseQuadrant(String(p.InstReading)))?0.50001:0.00001);
+  // 4.8.40: an older whole-second azimuth can be half a second off the point's own direction
+  if(rounded&&line&&b.hd>TOL&&off(at(b.az,b.hd,lat))<=tol)b.az=line.az;
+  const isTurned=()=>!_sameAz(b.az,b.ref+rd,!ar&&!isNaN(parseQuadrant(String(p.InstReading)))?0.50001:0.00001);
+  b.turned=isTurned();
   const q=at(b.az,b.hd,lat), gapXY=off(q);
   const ht=(p.IH||0)-(p.TH||0), dz=s=>ht+s*cos;
   const gap=val=>(S.Elevation||0)+val+vert-z;
@@ -5666,15 +5673,29 @@ function _shotBasis(S,p,go){
     ]);
   };
   if(gapXY<=tol&&Math.abs(gapZ)<=TOL){distances();return;}
-  const pos=(n,e,el)=>"N "+n.toFixed(3)+"  E "+e.toFixed(3)+(hasVA?"  Z "+el.toFixed(3):"");
+  // 4.8.40: Rotate / Align turned only the points before 4.8.38. Same distance and height but
+  // another direction can be that, or a sideways station edit: ask, and offer to keep the point first.
+  const swing=line&&b.hd>TOL&&gapXY>tol&&Math.abs(line.hd-b.hd)<=TOL&&Math.abs(gapZ)<=TOL
+    ? (((line.az-b.az)%360)+540)%360-180 : null;
+  const pos=(n,e,el)=>"N "+n.toFixed(3)+"  E "+e.toFixed(3)+(hasVA&&swing===null?"  Z "+el.toFixed(3):"");
   showResult("Shot #"+p.Point+" Is Off Its Readings",[
     {lbl:"From station #"+S.Point+":",val:pos(q.N,q.E,z+gapZ)},
     {lbl:"Current point:",val:pos(p.Northing,p.Easting,z)},
     {lbl:"Horizontal gap:",val:gapXY.toFixed(3)+" "+units+(hasVA?",  ΔZ "+(gapZ>=0?"+":"")+gapZ.toFixed(3):"")},
-    {lbl:"Where should edits start?",val:"Use the station for a corrected setup. Keep the current point to preserve an adjustment."},
+    ...(swing!==null?[
+      {lbl:"Same distance, turned:",val:(swing<0?"−":"+")+toDMS(Math.abs(swing))},
+      {lbl:"Job rotated since?",val:"Keep the point. Station corrected? Use the readings."},
+    ]:[{lbl:"Edit from where?",val:"Use the readings if you corrected the station. Leave it there if the job was rotated, scaled or adjusted."}]),
   ],[
-    {txt:"Use the readings from #"+S.Point,cls:"ok",fn:()=>{b.recompute=b.moveXY=true;distances();}},
-    {txt:"Leave it there — edit from current point",cls:"blue",fn:()=>{
+    // The records follow the rotation, as Rotate / Align does now
+    ...(swing!==null?[{txt:"Job was rotated — keep the point",cls:"ok",fn:()=>{
+      b.az=line.az;
+      if(ar)b.ref=(((b.ref+swing)%360)+360)%360;
+      b.turned=isTurned();
+      distances();
+    }}]:[]),
+    {txt:"Use the readings from #"+S.Point,cls:swing!==null?"blue":"ok",fn:()=>{b.recompute=b.moveXY=true;distances();}},
+    {txt:"Leave it there — edit from current point",cls:swing!==null?"":"blue",fn:()=>{
       b.kept=true;
       if(gapXY>tol&&line){
         b.az=line.az;b.positionHD=line.hd;
@@ -20295,7 +20316,7 @@ const HELP_TOPICS = [
 <h3>Edit Coords / Desc</h3>
 <p>Edit any computed value directly.</p>
 <h3>Re-enter Raw Reading</h3>
-<p>Correct the instrument reading, distance, and in 3D mode: slope distance, zenith angle, HI, and TH. Enter corrected grid HD or corrected ground SD before offsets. Leave the other distance as shown and it will be recalculated. A VA-only edit holds the measured distance (SD for older jobs without a recorded choice). If grid HD and ground SD disagree, pick the distance to keep. Pick Both only if you know the displayed scale is right. The app uses the original station, keeps the offsets and preserves the shot scale when available. If the station is missing, the edit stops. If the shot is no longer where its readings put it (its station was corrected, or it was adjusted or edited), use the readings to recompute from the station or leave the point at its current position and apply edits there. Changing only HI or TH keeps both distances. A shot taken as an angle right is re-entered as an angle right, turned from the backsight azimuth it was shot with. If the shot has been turned since it was read (its chain was rotated), you are offered its azimuth now instead of the old reading.</p>
+<p>Correct the instrument reading, distance, and in 3D mode: slope distance, zenith angle, HI, and TH. Enter corrected grid HD or corrected ground SD before offsets. Leave the other distance as shown and it will be recalculated. A VA-only edit holds the measured distance (SD for older jobs without a recorded choice). If grid HD and ground SD disagree, pick the distance to keep. Pick Both only if you know the displayed scale is right. The app uses the original station, keeps the offsets and preserves the shot scale when available. If the station is missing, the edit stops. If the shot is no longer where its readings put it (its station was corrected, or it was adjusted or edited), use the readings to recompute from the station or leave the point at its current position and apply edits there. If only the direction differs, the job was probably rotated in a version before 4.8.38: pick <strong>Job was rotated</strong> and the point stays where it is. Changing only HI or TH keeps both distances. A shot taken as an angle right is re-entered as an angle right, turned from the backsight azimuth it was shot with. If the shot has been turned since it was read (its chain was rotated), you are offered its azimuth now instead of the old reading.</p>
 <p>Preview changes to the chain, then choose <strong>Rotate &amp; shift chain</strong>, <strong>Shift chain only</strong> or <strong>This Point Only</strong>. Rotation follows the change in azimuth. Both chain options shift the downstream elevations by the change at this point.</p>
 <div class="tip">This is the field fix for a bad backsight or wrong instrument reading.</div>`},
 
