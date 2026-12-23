@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.36 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.37 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -1043,6 +1043,85 @@ console.log('— 4.8.36: offsets on re-entry, vertical HD, ΔZ preview, Check Sh
   t('Inverse: 0.0004 ft reads 0.000, so no azimuth or grade', r.includes('Azimuth: —')&&r.includes('Grade: —')&&r.includes('Horiz D: 0.000 ft'), r);
   r=INV(0.0006);
   t('… 0.0006 ft reads 0.001 and keeps them', r.includes('Azimuth: 90°00\'00"')&&r.includes('Horiz D: 0.001 ft')&&!r.includes('Grade: —'), r);
+  console.log('— 4.8.37: corrections across edits, occupations, rotations and scale changes —');
+  const run37=(job,shot,body)=>J(a,`(function(){${JOB(job)}${SHOOT(shot)}
+    const p=points.find(q=>q.Point===2),xyz=q=>[q.Easting,q.Northing,q.Elevation];
+    const raw=(q=p)=>{window.__res=[];_pointDetail(q);window.__tap(/Re-enter Raw Reading/);};
+    const correct=()=>{window.__res=[];_correctShot(p,points[0]);};
+    const last=()=>window.__res[window.__res.length-1],rotate=()=>last().b.find(b=>/^Rotate/.test(b.txt)).fn();
+    const out=(()=>{${body}})();return JSON.stringify({out,al:window.__al});})()`);
+  const off={offLat:'3',offVert:'2'}, steep={...off,va:'60.0000'};
+  const cycle=(job,f,answer)=>run37(job,f,`ans.push(${JSON.stringify(answer)});raw();const one=xyz(p),rec=[p.HorizDist,p.SlopeDist];ans.length=0;correct();const two=xyz(p);raw();return [one,two,xyz(p),rec];`);
+  const stable=(x,want,hd,sd)=>x.out&&!x.al.length&&x.out.slice(0,3).every(q=>same(q,want,1e-8))&&same(x.out[3],[hd,sd],1e-8);
+  const h120=60*Math.sqrt(3);
+  let u=cycle({},steep,['Slope Dist','120']);
+  t('SD only: new HD and Z survive Correct Shot and raw re-entry',stable(u,[10003,10000+h120,162],h120,120),u);
+  u=cycle({dist:'HD'},steep,['Horiz Distance','120']);
+  t('HD only: new SD and Z survive both follow-ups',stable(u,[10003,10120,102+120/Math.sqrt(3)],120,240/Math.sqrt(3)),u);
+  u=cycle({},off,['Vertical angle','300.0000']);
+  t('VA only on an SD shot: reverse face keeps slope, updates HD',stable(u,[10003,10000+50*Math.sqrt(3),152],50*Math.sqrt(3),100),u);
+  u=cycle({dist:'HD'},off,['Vertical angle','60.0000']);
+  t('VA only on an HD shot: keeps HD, updates SD',stable(u,[10003,10100,102+100/Math.sqrt(3)],100,200/Math.sqrt(3)),u);
+  for(const [why,values] of [
+    ['impossible minutes',[['Vertical angle','90.6000']]],
+    ['out of range VA',[['Vertical angle','361.0000']]],
+    ['zero SD',[['Slope Dist','0']]],
+    ['negative SD',[['Slope Dist','-2']]],
+    ['invalid height',[['Target Height','-']]],
+    ['conflicting distances',[['Horiz Distance','115'],['Slope Dist','120']]]]){
+    u=run37({ans:values},steep,'const prev=JSON.stringify(p);raw();return prev===JSON.stringify(p);');
+    t('raw edit refuses '+why+' before mutation',u.out===true&&u.al.length===1,u);
+  }
+  u=run37({},off,'currentPoint=points[1];points.shift();raw();return xyz(p);');
+  t('deleted original station never falls back to current occupation',same(u.out,[10003,10100,102])&&u.al.some(m=>/original|occupation/i.test(m)),u);
+  u=run37({}, {},`${SHOOT({pt:'3',az:'90.0000',...off})}
+    ans.push(['Pivot','1'],['Second point','2'],['New azimuth','90.0000']);cogoRotateAlign();ans.length=0;
+    const q=points.find(z=>z.Point===3),before=xyz(q);raw(q);return [before,xyz(q),window.__ask.at(-6)];`);
+  t('COGO Rotate/Align: offset point remains aligned on re-entry',u.out&&same(u.out[0],[9997,9900,102])&&same(u.out[0],u.out[1])&&!u.al.length,u);
+  u=run37({}, {},`currentPoint=p;p.ih=5;${SHOOT({pt:'3',dist:'3000'})}
+    ans.push(['Corrected azimuth','0.0001']);correct();rotate();ans.length=0;
+    const q=points.find(z=>z.Point===3),before=xyz(q);raw(q);return [before,xyz(q)];`);
+  t('a one-second chain rotation survives unchanged re-entry',u.out&&u.out[0][0]>10000.014&&same(u.out[0],u.out[1])&&!u.al.length,u);
+  u=run37({hz:'ar'},{az:'210.0000'},`${KID}raw();return last().rows;`);
+  t('BS 180 plus AR 210: unchanged preview omits false full turn',Array.isArray(u.out)&&u.out.some(x=>/No change/.test(x))&&!u.out.some(x=>/Az change/.test(x)),u);
+  u=run37({hz:'ar'},{az:'30.0000'},`p.BSAz=90+0.2/3600;ans.push(['Corrected azimuth','90.0000']);correct();
+    ans.length=0;raw();return [xyz(p),parseDMS(p.InstReading)];`);
+  t('corrected angle right just below 360 stays valid at full precision',u.out&&near(u.out[1],360-0.2/3600,1e-10)&&same(u.out[0],[10100,10000,100],1e-8)&&!u.al.length,u);
+  u=run37({}, {...steep,dist:'1000'},'combinedScaleFactor=0.9996;correct();return xyz(p);');
+  t('later CSF change does not change stored elevation',u.out&&near(u.out[2],602,1e-9),u);
+  for(const legacy of [false,true]){
+    u=run37({csf:0.9996},steep,`if(${legacy})delete p.ShotCSF;combinedScaleFactor=1;ans.push(['Corrected horiz','199.92']);correct();return [p.Elevation,p.SlopeDist];`);
+    t((legacy?'legacy':'current')+' shot edited with its original CSF',same(u.out,[102+200/Math.sqrt(3),400/Math.sqrt(3)],1e-8),u);
+  }
+  u=run37({}, {...steep,va:'60.00004',dist:'3000'},'const before=xyz(p);correct();correct();raw();return [before,xyz(p),p.ZenithAngle];');
+  t('two corrections retain fractional VA seconds',u.out&&same(u.out[0],u.out[1],1e-8)&&u.out[2]==='60.00004',u);
+  u=run37({},off,`ans.push(['Corrected horiz','0']);correct();return xyz(p);`);
+  t('zero corrected HD cannot destroy the sight behind a lateral offset',same(u.out,[10003,10100,102])&&u.al.length===1,u);
+  u=run37({},off,`ans.push(['Corrected azimuth','90.0000']);correct();ans[0][1]='180.0000';correct();
+    return [p.OriginalInstReading,p.InstReading,JSON.stringify(_jobCapture()).includes('OriginalInstReading'),_buildCSV().includes('OriginalInstReading')];`);
+  t('first instrument reading survives two edits in job and backup',u.out&&u.out.join()==='0.0000,180.0000,true,true',u);
+  u=run37({}, {},`window.__res=[];const o=currentPoint;_twoFaceReduce(o,true,_twoFaceParse(${F(off)},true,o),
+    _twoFaceParse(${F({...off,az:'180',va:'270',th:'6'})},true,o));return !last();`);
+  t('two-face reduction refuses different target heights',u.out===true&&u.al.some(m=>/target height/i.test(m)),u);
+  u=run37({}, {},`const o=currentPoint;_twoFaceReduce(o,true,_twoFaceParse(${F({...steep,dist:'3000',th:'6'})},true,o),
+    _twoFaceParse(${F({...off,az:'180',va:'300',dist:'3000',th:'6'})},true,o));last().b[0].fn();
+    const q=points.at(-1);_correctShot(q,o);_correctShot(q,o);return [q.IH,q.TH,q.Elevation];`);
+  t('two-face heights and elevation survive repeated corrections',same(u.out,[5,6,1601],1e-8),u);
+  u=run37({},steep,`surveyMode="2D";ans.push(['Corrected horiz','120']);correct();return [p.HorizDist,p.SlopeDist,p.Elevation];`);
+  t('3D shot corrected after switching to 2D keeps a consistent SD and elevation',same(u.out,[120,240/Math.sqrt(3),102+120/Math.sqrt(3)],1e-8),u);
+  const pin=J(a,`(function(){${JOB()}const imgs=[],ends=[];let done=0;
+    satOn=true;satBasemap='esri';geoAnchor={E:0,N:0,conv:0,m2u:3937/1200,lat:34,mx:100,my:100};
+    _viewTransform=()=>({scale:1,offX:0,offY:0});
+    const doc=document;document=new Proxy({},{get:(t,k)=>k==='getElementById'?id=>id==='plotCanvas'?{clientWidth:393,clientHeight:851}:null:doc[k]});
+    navigator.serviceWorker.controller={postMessage:m=>{if(!m.on)ends.push(done)}};
+    Image=class{constructor(){imgs.push(this)}};openModal=()=>({close(){}});
+    cacheAreaOffline();const n=imgs.length;for(const im of imgs){done++;if(done<=3)im.onerror();else im.onload();}
+    const first=ends.slice();ends.length=0;cacheAreaOffline();cacheAreaOffline();
+    for(const im of imgs.slice(n)){done++;im.onload();}
+    return JSON.stringify({n,ends:first,overlap:ends});})()`);
+  t('offline: three tile errors count once and pinning ends only after the last callback',pin.n>3&&pin.ends.length===1&&pin.ends[0]===pin.n,pin);
+  t('offline: overlapping downloads stay pinned until both finish',pin.n>0&&pin.overlap.length===1&&pin.overlap[0]===3*pin.n,pin);
+
 }
 
 (async()=>{

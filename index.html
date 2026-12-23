@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.36">
+<meta name="application-name" content="ChainLink-v4.8.37">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.36</title>
+<title>ChainLink Survey v4.8.37</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.36";
+const APP_VERSION = "4.8.37";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -2173,9 +2173,9 @@ function _sanitizeJobData(){
     if(P===null||N===null||E===null)return null;
     p.Point=P;p.Northing=N;p.Easting=E;
     const Z=num(p.Elevation);p.Elevation=Z===null?0:Z;
-    ["Description","Type","Flag","InstReading","RawAz","TrueAz","ZenithAngle","HzMode"].forEach(k=>{if(p[k]!=null)p[k]=txt(p[k]);});
+    ["Description","Type","Flag","InstReading","RawAz","TrueAz","ZenithAngle","HzMode","OriginalInstReading","OriginalRawAz","ShotInput"].forEach(k=>{if(p[k]!=null)p[k]=txt(p[k]);});
     ["From","bsPt","BSPt"].forEach(k=>{if(p[k]!=null){const v=num(p[k]);if(v===null)delete p[k];else p[k]=v;}});
-    ["HorizDist","SlopeDist","IH","TH","ih","LatOffset","VertOffset","BSAz","bsAz","kmlBatch"].forEach(k=>{if(p[k]!=null&&typeof p[k]!=="number"){const v=num(p[k]);if(v===null)delete p[k];else p[k]=v;}});
+    ["HorizDist","SlopeDist","IH","TH","ih","LatOffset","VertOffset","BSAz","bsAz","kmlBatch","ShotCSF"].forEach(k=>{if(p[k]!=null&&typeof p[k]!=="number"){const v=num(p[k]);if(v===null)delete p[k];else p[k]=v;}});
     return p;
   }).filter(Boolean);
   plotConnections=(Array.isArray(plotConnections)?plotConnections:[]).filter(c=>{
@@ -5447,12 +5447,69 @@ function _applyLatOffset(E,N,az,latOff){
   const perp=((az+(latOff>=0?90:-90)+360)%360)*Math.PI/180, d=Math.abs(latOff);
   return {E:E+d*Math.sin(perp), N:N+d*Math.cos(perp)};
 }
+// 4.8.37: the input format permits fractional seconds. Keep them on a corrected
+// reading (especially AR from a computed backsight) and carry 360 back to zero.
+function _shotDMS(deg){
+  const unit=1e7, circle=360*3600*unit;
+  const n=Math.round((((deg%360)+360)%360)*3600*unit)%circle;
+  const whole=Math.floor(n/unit), digits=x=>String(x).padStart(2,"0");
+  return Math.floor(whole/3600)+"."+digits(Math.floor(whole/60)%60)+digits(whole%60)+
+    String(n%unit).padStart(7,"0").replace(/0+$/,"");
+}
+function _shotScale(p){
+  if(Number.isFinite(p.ShotCSF)&&p.ShotCSF>0)return p.ShotCSF;
+  // Legacy jobs stored grid HD and corrected ground SD. Recover the original
+  // scale when the two agree to within normal grid/ground limits.
+  const g=p.SlopeDist*Math.abs(Math.sin(parseDMS(String(p.ZenithAngle||""))*Math.PI/180));
+  const k=p.HorizDist/g;
+  return g>1e-8 && k>=0.9 && k<=1.1 ? k : _csf();
+}
+function _replaceShotReading(p,reading,az){
+  if(p.OriginalInstReading==null){
+    p.OriginalInstReading=p.InstReading;
+    if(p.RawAz!=null)p.OriginalRawAz=p.RawAz;
+  }
+  p.InstReading=reading;p.RawAz=toDMS(((az%360)+360)%360);
+}
+// A raw correction uses reduced ground SD and grid HD. Never reapply the
+// prism or PPM. Only a changed distance (or VA) warrants a new reduction.
+function _reduceShotEdit(p,hd,hdChanged,obs){
+  const {sd,za,ih,th}=obs, scale=_shotScale(p);
+  if(!Number.isFinite(sd)||sd<=0||!Number.isFinite(za)||za<0||za>=360||
+     !Number.isFinite(ih)||!Number.isFinite(th)||ih<0||th<0){
+    alert("Check slope distance, vertical angle and heights. Nothing changed.");return null;
+  }
+  const sdChanged=sd!==(p.SlopeDist||hd), vaChanged=za!==parseDMS(String(p.ZenithAngle));
+  const holdHD=hdChanged || (!sdChanged && p.ShotInput==="HD");
+  const rad=(za>180?360-za:za)*Math.PI/180, sin=Math.sin(rad);
+  if(hdChanged&&sdChanged&&Math.abs(sd*sin*scale-hd)>0.0005){
+    alert("HD and SD disagree with VA. Edit one distance and leave the other as shown.");return null;
+  }
+  if(hdChanged||sdChanged||vaChanged){
+    if(holdHD&&!sdChanged){
+      if(sin<=0.0001){alert(_VERT_HD_MSG);return null;}
+      obs.sd=hd/scale/sin;
+    }else hd=sd*sin*scale;
+  }
+  if(!Number.isFinite(hd)||!Number.isFinite(obs.sd)||obs.sd<=0){
+    alert("Bad distance. Nothing changed.");return null;
+  }
+  return {hd,scale,input:hdChanged?"HD":sdChanged?"SD":p.ShotInput==="HD"?"HD":"SD",
+    changed:hdChanged||sdChanged||vaChanged||ih!==(p.IH||0)||th!==(p.TH||0),
+    dz:ih+obs.sd*Math.cos(rad)-th};
+}
 /* 4.8.36: the sight behind a stored shot — azimuth and HD before the lateral offset went
    on — worked back from the coordinates. Correct Shot measured to the offset point itself,
    so it took the offset for part of the reading. */
 function _shotLine(S,p){
   const D=dist2D(S,p), lat=parseFloat(p.LatOffset)||0, az=azimuth(S,p), a=Math.abs(lat);
-  if(!lat||D<=a) return {az,hd:D,lat:0};
+  if(!lat) return {az,hd:D,lat:0};
+  // A legacy raw re-entry could strip offsets while retaining their fields.
+  // Only restore a missing lateral offset at the exact unoffset sight.
+  const rd=_anyAz(p.InstReading), orig=rd+(p.HzMode==="AR"?(p.BSAz||0):0);
+  if(Number.isFinite(orig)&&p.HorizDist>0&&Math.abs(D-p.HorizDist)<1e-7&&_sameAz(az,orig,0.00001))
+    return {az:((orig%360)+360)%360,hd:p.HorizDist,lat,repair:true};
+  if(D<=a) return null;
   const hd=Math.sqrt((D-a)*(D+a)), v=az-Math.atan2(lat,hd)*180/Math.PI;
   return {az:((v%360)+360)%360,hd,lat};
 }
@@ -5825,7 +5882,9 @@ function _shotForm(prefillDesc, autoLine, onStore, pre){
     function storeOrNext(){
       const n=nextField();
       if(n){ activeField=n; if(n==="va"){ vaSeen=true; freshFields.add("va"); } render(); return; }
-      const bad=_shotFormCheck(fields,is3D,occ,!!onStore);
+      const bad=_shotFormCheck(fields,is3D,occ,!!onStore) ||
+        (is3D && pre && Number(fields.th)!==Number(pre.th)
+          ? {msg:"Target height must match Face 1 ("+pre.th+" "+units+"). Restore it here or restart both faces.",field:"th"} : null);
       if(bad){
         formErr=bad.msg; activeField=bad.field; if(bad.field==="va") vaSeen=true;
         try{ if(navigator.vibrate) navigator.vibrate([40,60,40]); }catch(e){}
@@ -6360,7 +6419,7 @@ function _processShot(fields, is3D, ih, occ){
     HorizDist:hd,
     Description:fields.desc,
     ...(latOff!==0||vertOff!==0?{LatOffset:latOff,VertOffset:vertOff}:{}),
-    ...(is3D?{SlopeDist:fields._sdDerived||distVal,ZenithAngle:fields.va,
+    ...(is3D?{SlopeDist:fields._sdDerived||distVal,ZenithAngle:fields.va,ShotCSF:_csf(),ShotInput:distMode,
                IH:parseFloat(fields.ih)||0,
                TH:parseFloat(fields.th)||0}:{})
   };
@@ -6497,6 +6556,7 @@ function _twoFaceCapture(occ,is3D){
 // Reduce the two captured faces: average angles (F2 corrected), report errors.
 // 4.8.36: the offsets on the Face 2 form apply. It opens with the Face 1 ones; they were ignored.
 function _twoFaceReduce(occ,is3D,f1,f2){
+  if(is3D && f1.th!==f2.th) return alert("Target heights differ. Repeat both faces at the same target height.");
   const lat=f2.lat||0, vert=is3D?(f2.vert||0):0;
   const az2corr=_f2AzCorr(f1.az,f2.az);
   const avgAz=_circMean(f1.az,az2corr);
@@ -6515,11 +6575,11 @@ function _twoFaceReduce(occ,is3D,f1,f2){
     const indexErr=oneEach?(f1.va+f2.va-360)/2:null;  // vertical index error
     const ih=occ.ih||0, th=f1.th||0;
     const s=computeShot3D(occ,avgAz,avgSD,avgVA,ih,th,_csf()), {E,N}=_applyLatOffset(s.E,s.N,avgAz,lat);
-    _showTwoFaceResult(avgAz,avgSD,avgVA,s.hd,collimErr,indexErr,E,N,s.Z+vert,occ,true,lat,vert);
+    _showTwoFaceResult(avgAz,avgSD,avgVA,s.hd,collimErr,indexErr,E,N,s.Z+vert,occ,true,lat,vert,ih,th);
   }
 }
 
-function _showTwoFaceResult(avgAz,avgSD,avgVA,hd,collimErr,indexErr,E,N,Z,occ,is3D,lat,vert){
+function _showTwoFaceResult(avgAz,avgSD,avgVA,hd,collimErr,indexErr,E,N,Z,occ,is3D,lat,vert,ih,th){
   const ptNum=pointCounter;
   const rows=[
     {lbl:"Avg Azimuth:", val:fmtBrg(avgAz)},
@@ -6546,7 +6606,7 @@ function _showTwoFaceResult(avgAz,avgSD,avgVA,hd,collimErr,indexErr,E,N,Z,occ,is
         // 4.7.26: HorizDist was the averaged slope distance in 3D, stored as a
         // string, so unit conversion (typeof number) skipped it
         TrueAz:toDMS(avgAz), HorizDist:is3D?(hd||0):avgSD,
-        ...(is3D?{SlopeDist:avgSD}:{}),
+        ...(is3D?{SlopeDist:avgSD,ZenithAngle:_shotDMS(avgVA),IH:ih,TH:th,ShotCSF:_csf(),ShotInput:"SD"}:{}),
         ...(lat||vert?{LatOffset:lat,VertOffset:vert}:{}),
         From:occ.Point, Flag:""
       };
@@ -7271,6 +7331,7 @@ function _pointDetail(p){
         let rh="<span style='font-family:var(--font-ui);font-size:.70em;font-weight:700;color:var(--accent2);letter-spacing:.1em;text-transform:uppercase'>Raw Observation</span><br>";
         if(p.InstReading) rh+="<span class='lbl'>"+(p.HzMode==="AR"?"Angle right:":"Inst reading:")+"</span>&nbsp;<span class='val'>"+_esc(p.InstReading)+"</span>"+
           (p.HzMode==="AR"&&typeof p.BSAz==="number"?"&nbsp;&nbsp;<span class='lbl'>BS:</span>&nbsp;<span class='val'>"+(p.BSPt!=null?"#"+_esc(p.BSPt)+" · ":"")+_azLbl(p.BSAz)+"</span>":"")+"<br>";
+        if(p.OriginalInstReading!=null) rh+="<span class='lbl'>Original reading:</span> <span class='val'>"+_esc(p.OriginalInstReading)+"</span><br>";
         if(p.SlopeDist)   rh+="<span class='lbl'>Slope dist:</span>&nbsp;<span class='val'>"+Number(p.SlopeDist).toFixed(4)+" "+units+"</span>&nbsp;&nbsp;";
         if(p.ZenithAngle) rh+="<span class='lbl'>VA:</span>&nbsp;<span class='val'>"+_esc(p.ZenithAngle)+"</span>";
         if(p.LatOffset||p.VertOffset)
@@ -7306,17 +7367,20 @@ function _pointDetail(p){
         mk("Re-enter Raw Reading (recompute coords)","accent",()=>{
           // 4.8.6: an angle-right shot is re-entered as an angle right, from the backsight azimuth it used
           const _isAR=p.HzMode==="AR"&&typeof p.BSAz==="number";
-          const occ=points.find(pt=>pt.Point===p.From)||currentPoint;
-          if(!occ){alert("Original occupation not found.");return;}
-          // 4.8.36: the shot can have been turned after it was read — its chain was rotated, or
-          // Correct Shot changed it. The reading no longer gives its azimuth, and taking it as
-          // offered swung the point back. Such a shot is offered by the line it is on now.
-          const _ref=_isAR?p.BSAz:0, _rd0=_anyAz(p.InstReading), _az0=_anyAz(p.TrueAz);
-          const _turned=!isNaN(_az0)&&!isNaN(_rd0)&&!_sameAz(_az0,_ref+_rd0,1.01);   // TrueAz is kept to the second
-          const _line=_turned?_shotLine(occ,p):null;
-          const _brg=!_isAR&&(_turned||!isNaN(parseQuadrant(String(p.InstReading))));   // N/S…E/W readings were refused
+          const occ=points.find(pt=>pt.Point===p.From);
+          if(!occ||occ===p){alert("Original occupation not found. Nothing changed.");return;}
+          if(p.HzMode==="AR"&&!Number.isFinite(p.BSAz)){alert("Original backsight not found. Nothing changed.");return;}
+          // A job rotation need not have changed TrueAz. Use the actual sight,
+          // never a rounded display angle, to detect even a small turn.
+          const _line=_shotLine(occ,p);
+          if(!_line){alert("Cannot recover the sight from this offset. Check the original shot.");return;}
+          const _ref=_isAR?p.BSAz:0, _rd0=_anyAz(p.InstReading);
+          // A quadrant entry may have been displayed to the nearest second.
+          const _quad=!_isAR&&!isNaN(parseQuadrant(String(p.InstReading)));
+          const _turned=_line.hd>0 && !_sameAz(_line.az,_ref+_rd0,_quad?0.5:0.00001);
+          const _brg=!_isAR&&(_turned||_quad);
           const _def=_turned?(((_line.az-_ref)%360)+360)%360:_rd0;
-          const _defStr=_brg?toDMS(_def):_turned?_toDDMMSS(_def):p.InstReading;
+          const _defStr=_brg?toDMS(_def):_turned?_shotDMS(_def):p.InstReading;
           (_brg?bearingInput:calculatorInput)(
             _turned?(_isAR?"Angle right now "+toDMS(_def):"Azimuth now "+fmtBrg(_def))+" — turned since it was read as "+p.InstReading+":"
                    :(_isAR?"Angle right":"Inst reading")+" (DDD.MMSS) [was "+p.InstReading+"]:",
@@ -7325,19 +7389,20 @@ function _pointDetail(p){
             const _typed=_anyAz(newAz), _same=_sameAz(_typed,_anyAz(_defStr),0.001);   // left as offered
             const _rdg=_same?_def:_typed;
             const rawAz=_isAR?(Math.abs(_rdg)>=360?NaN:(((p.BSAz+_rdg)%360)+360)%360):_rdg;
-            if(isNaN(rawAz)){alert(_isAR?"Bad angle":"Bad azimuth");return;}
-            const trueAz=((rawAz%360)+360)%360;
-            const oldHD=_turned?_line.hd.toFixed(3):String(p.HorizDist||"0");
-            calculatorInput("Horiz Distance [was "+oldHD+"]:",oldHD,newDist=>{
+            if(!Number.isFinite(rawAz)){alert(_isAR?"Bad angle":"Bad azimuth");return;}
+            const trueAz=_same&&_line.hd>0?_line.az:((rawAz%360)+360)%360;
+            const oldHD=_line.hd.toFixed(4);
+            calculatorInput("Horiz Distance [was "+oldHD+"] (grid, before offsets):",oldHD,newDist=>{
               if(!newDist)return;
-              const hd=_turned&&newDist===oldHD?_line.hd:parseFloat(newDist);
-              if(isNaN(hd)||hd<=0){alert("Bad distance");return;}
+              const hdChanged=Number(newDist)!==Number(oldHD);
+              let hd=hdChanged?Number(newDist):_line.hd;
+              if(!Number.isFinite(hd)||hd<0||(!hd&&(hdChanged||!p.ZenithAngle))){alert("Bad distance");return;}
 
               // 3D fields — only prompt if point has 3D data
               function _do3D(cb){
                 if(p.ZenithAngle){
                   const oldSD=String(p.SlopeDist||hd);
-                  calculatorInput("Slope Dist [was "+oldSD+"]:",oldSD,newSD=>{
+                  calculatorInput("Slope Dist [was "+oldSD+"] (corrected). "+(hdChanged?"Leave as shown to derive from HD.":"Change SD to recalculate HD.")+" VA alone holds "+(p.ShotInput==="HD"?"HD":"SD")+".",oldSD,newSD=>{
                     if(!newSD)return;
                     calculatorInput("Vertical angle VA (DDD.MMSS) [was "+p.ZenithAngle+"]:",p.ZenithAngle,newZA=>{
                       if(!newZA)return;
@@ -7347,10 +7412,10 @@ function _pointDetail(p){
                         const oldTH=String(p.TH||0);
                         calculatorInput("Target Height (TH) [was "+oldTH+"]:",oldTH,newTH=>{
                           if(!newTH)return;
-                          cb({sd:parseFloat(newSD)||hd,
+                          cb({sd:Number(newSD),
                               za:parseDMS(newZA), zaStr:String(newZA).trim(),
-                              ih:parseFloat(newIH)||0,
-                              th:parseFloat(newTH)||0});
+                              ih:Number(newIH),
+                              th:Number(newTH)});
                         });
                       });
                     });
@@ -7361,62 +7426,38 @@ function _pointDetail(p){
               }
 
               _do3D(d3=>{
-              // Helper: parse DMS symbol or numeric format — must be defined FIRST
-              function _parseAnyAz(s){
-                if(!s) return NaN;
-                const m=s.match(/^(-?)(\d+)[°d]\s*(\d+)['m]\s*(\d+\.?\d*)["s]?/);
-                if(m) return (m[1]?-1:1)*(+m[2]+(+m[3])/60+(+m[4])/3600);
-                return parseDMS(s);
-              }
-
-              // Compute new position
-              const oldE=p.Easting, oldN=p.Northing;
-              // 4.8.36: the shot's recorded offsets go back on, as when it was stored. They were
-              // dropped, so accepting every value unchanged moved the point
-              const {E:newE,N:newN}=_applyLatOffset(
-                occ.Easting  + hd*Math.sin(trueAz*Math.PI/180),
-                occ.Northing + hd*Math.cos(trueAz*Math.PI/180), trueAz, _turned?_line.lat:parseFloat(p.LatOffset)||0);
-              const dE=newE-oldE, dN=newN-oldN;
-
-              // Capture old azimuth BEFORE mutating p
-              // 4.8.36: from the reading, not TrueAz — that is rounded to the second, and the
-              // rounding turned the chain when nothing had changed
-              const _oldTrueAzDeg=isNaN(_def)?_parseAnyAz(p.TrueAz):_ref+_def;
-              const deltaAz=trueAz-_oldTrueAzDeg;
-
-              // Find downstream chain
-              function _getChain(fromPt, visited){
-                visited=visited||new Set();
-                visited.add(fromPt.Point);
-                const children=points.filter(x=>x.From===fromPt.Point&&!visited.has(x.Point));
-                let chain=[];
-                children.forEach(c=>{chain.push(c);chain=chain.concat(_getChain(c,visited));});
-                return chain;
-              }
-              const chain=_getChain(p);
-
-              // Compute new elevation if 3D
-              let newZ=p.Elevation||0;
-              if(d3&&!isNaN(d3.za)&&d3.sd>0){
-                const zaRad=d3.za*Math.PI/180;
-                const hdCalc=d3.sd*Math.sin(zaRad);
-                const dZ=d3.sd*Math.cos(zaRad);
-                newZ=(occ.Elevation||0)+d3.ih+dZ-d3.th+(parseFloat(p.VertOffset)||0);
-                // Also update hd from slope dist if 3D
-              }
-              const oldZ=p.Elevation||0;
-              const dZ=newZ-oldZ;
+              const reduced=d3?_reduceShotEdit(p,hd,hdChanged,d3):null;
+              if(d3&&!reduced)return;
+              if(reduced)hd=reduced.hd;
+              const oldE=p.Easting,oldN=p.Northing,oldZ=p.Elevation||0;
+              const vert=Number(p.VertOffset)||0;
+              const bareZ=reduced?(occ.Elevation||0)+reduced.dz:oldZ;
+              const repairZ=!!(reduced&&vert&&Math.abs(bareZ-oldZ)<1e-8);
+              // Unchanged answers must not undo a rotation, adjustment, or CSV
+              // rounding. Repair only a recognizable legacy dropped offset.
+              const moveXY=!_same||hdChanged||hd!==_line.hd||_line.repair;
+              const r=trueAz*Math.PI/180;
+              const {E:newE,N:newN}=moveXY?_applyLatOffset(
+                occ.Easting+hd*Math.sin(r),occ.Northing+hd*Math.cos(r),trueAz,_line.lat):{E:oldE,N:oldN};
+              const newZ=reduced&&(reduced.changed||repairZ)?bareZ+vert:oldZ;
+              if(![newE,newN,newZ].every(Number.isFinite)){alert("Invalid coordinates. Nothing changed.");return;}
+              const dE=newE-oldE,dN=newN-oldN,dZ=newZ-oldZ;
+              const deltaAz=_same?0:(((trueAz-_line.az)%360+540)%360)-180;
+              const chain=_getDownstreamChain(p.Point);
+              const changed=moveXY||repairZ||reduced?.changed;
 
               // Apply p correction function (called after user chooses)
               function _applyCorrection(){
+                if(!changed)return;
                 _takeSnapshot("Edit Pt #"+p.Point);
-                if(!_same){ p.InstReading=_brg?(bearingMode==="quad"?toQuadrant(_rdg):_toDDMMSS(_rdg)):newAz; p.RawAz=toDMS(rawAz); }
+                if(!_same)_replaceShotReading(p,_brg?_shotDMS(_rdg):newAz,rawAz);
                 p.TrueAz=toDMS(trueAz);
                 p.HorizDist=hd;
                 p.Easting=newE;
                 p.Northing=newN;
                 p.Elevation=newZ;
                 if(d3){
+                  p.ShotCSF=reduced.scale;p.ShotInput=reduced.input;
                   p.SlopeDist=d3.sd;
                   // 4.8.22: kept as typed (DDD.MMSS). It was stored as decimal
                   // degrees — "92.5" — which every reader parses as 92°50'.
@@ -7424,35 +7465,6 @@ function _pointDetail(p){
                   p.IH=d3.ih;
                   p.TH=d3.th;
                 }
-              }
-
-              // Recursive chain recompute with azimuth rotation + elevation shift
-              function _recomputeChain(rootPt, cumDeltaAz){
-                const children=points.filter(cp=>cp.From===rootPt.Point);
-                children.forEach(cp=>{
-                  const az=_parseAnyAz(cp.TrueAz);
-                  const hdC=parseFloat(cp.HorizDist);
-                  if(!isNaN(az)&&!isNaN(hdC)&&hdC>0){
-                    const newAzC=(az+cumDeltaAz+360)%360;
-                    cp.TrueAz=toDMS(newAzC);
-                    cp.Easting =rootPt.Easting  + hdC*Math.sin(newAzC*Math.PI/180);
-                    cp.Northing=rootPt.Northing + hdC*Math.cos(newAzC*Math.PI/180);
-                    // Propagate elevation: if child has 3D data recompute from root,
-                    // otherwise shift by dZ
-                    if(cp.ZenithAngle&&cp.SlopeDist&&cp.IH!=null&&cp.TH!=null){
-                      const zaR=parseDMS(cp.ZenithAngle)*Math.PI/180;
-                      const cpDZ=cp.SlopeDist*Math.cos(zaR);
-                      cp.Elevation=(rootPt.Elevation||0)+cp.IH+cpDZ-cp.TH;
-                    } else {
-                      cp.Elevation=(cp.Elevation||0)+dZ;
-                    }
-                    _recomputeChain(cp, cumDeltaAz);
-                  } else {
-                    cp.Easting+=dE; cp.Northing+=dN;
-                    cp.Elevation=(cp.Elevation||0)+dZ;
-                    _recomputeChain(cp, cumDeltaAz);
-                  }
-                });
               }
 
               if(chain.length>0){
@@ -7468,25 +7480,25 @@ function _pointDetail(p){
                 if(d3&&d3.th!=null) _resRows.push({lbl:"New TH:",val:d3.th.toFixed(3)+" "+units});
                 if(!_posChanged&&!_azChanged&&!_elChanged) _resRows.push({lbl:"Note:",val:"No change in position or elevation"});
                 _resRows.push({lbl:"Downstream:",val:chain.length+" pt(s)"});
-                showResult("Correction Applied",_resRows,[
+                showResult("Preview Correction",_resRows,[
                   // 4.8.30: the same three choices, through the same cascade, as Correct Shot
                   {txt:"Rotate & shift chain (backsighted along this leg)",cls:"ok",fn:()=>{
                     const old0={E:oldE,N:oldN,Z:oldZ};
                     _applyCorrection();
                     const dA=((((deltaAz)%360)+540)%360)-180;
-                    _cascadeMove(p, old0, dA, "rotate");
+                    if(changed)_cascadeMove(p, old0, dA, "rotate");
                     saveData(); plotPoints();
                     showResult("Chain Recomputed",[
-                      {lbl:"Points updated:",val:chain.length},
+                      {lbl:"Points updated:",val:changed?chain.length:0},
                       {lbl:"Az rotation:",val:(dA>=0?"+":"−")+toDMS(Math.abs(dA))+" applied to all shots"},
                     ]);
                   }},
                   {txt:"Shift chain only",cls:"blue",fn:()=>{
                     const old0={E:oldE,N:oldN,Z:oldZ};
                     _applyCorrection();
-                    _cascadeMove(p, old0, 0, "shift");
+                    if(changed)_cascadeMove(p, old0, 0, "shift");
                     saveData(); plotPoints();
-                    showResult("Chain Shifted",[{lbl:"Points moved:",val:chain.length}]);
+                    showResult("Chain Shifted",[{lbl:"Points moved:",val:changed?chain.length:0}]);
                   }},
                   {txt:"No — This Point Only",cls:"",fn:()=>{
                     _applyCorrection();
@@ -7767,41 +7779,48 @@ function _editPointCoords(pt){
 function _correctShot(pt,S){
   // 4.8.36: the prompts are for the sight, and the shot's offsets go back on after it. A value
   // left as offered keeps its full precision, so changing nothing moves nothing.
-  const line=_shotLine(S,pt), curAz=line.az, curDist=line.hd;
-  const do3D = surveyMode==="3D" && !pt.noZ;
+  if(!S||S.Point!==pt.From||S===pt)return alert("Original occupation not found. Nothing changed.");
+  const line=_shotLine(S,pt);
+  if(!line)return alert("Cannot recover the sight from this offset. Check the original shot.");
+  const curAz=line.az, curDist=line.hd, scale=_shotScale(pt);
+  const do3D = (surveyMode==="3D" || !!pt.ZenithAngle) && !pt.noZ;
   const vert=do3D?(parseFloat(pt.VertOffset)||0):0, off=line.lat||vert?", before offsets":"";
-  const keep=(str,def,val)=>str===def?val:parseFloat(str);
+  const keep=(str,def,val)=>Number(str)===Number(def)?val:Number(str);
   const azDef=_toDDMMSS(curAz);
   bearingInput(`Corrected azimuth from #${S.Point}${off}:`, azDef, azStr=>{
     if(azStr===null)return;
-    let az=parseBrg(azStr); if(isNaN(az)){alert("Bad azimuth — use DDD.MMSS.");return;}
+    let az=parseBrg(azStr); if(!Number.isFinite(az)){alert("Bad azimuth — use DDD.MMSS.");return;}
     const azKept=_sameAz(az,parseDMS(azDef),0.001); if(azKept) az=curAz;
     const dDef=curDist.toFixed(3);
     calculatorInput(`Corrected horiz dist from #${S.Point}${off} (${units}) [${dDef}]:`, dDef, dStr=>{
       if(dStr===null)return;
-      const d=keep(dStr,dDef,curDist); if(isNaN(d)||d<0){alert("Bad distance.");return;}
+      const d=keep(dStr,dDef,curDist); if(!Number.isFinite(d)||d<=0){alert("Use a positive horizontal distance.");return;}
       const r=((az%360)+360)%360*Math.PI/180;
       const {E:newE,N:newN}=_applyLatOffset(S.Easting+d*Math.sin(r),S.Northing+d*Math.cos(r),((az%360)+360)%360,line.lat);
 
       // Stage 2 (3D only): re-enter zenith angle and recompute elevation using
       // the stored instrument/target heights. 90 = level, <90 = uphill.
-      const proceed=(newZ,za,ihv,thv)=>{
+      const proceed=(newZ,za,ihv,thv,zaText,updated3D=false)=>{
+        if(![newE,newN,newZ].every(Number.isFinite)){alert("Invalid coordinates. Nothing changed.");return;}
+        const changed=!azKept||d!==curDist||updated3D||line.repair;
         const dE=newE-pt.Easting, dN=newN-pt.Northing, dZ=newZ-pt.Elevation;
         const chain=_getDownstreamChain(pt.Point);
         const dAz=((((az-curAz)%360)+540)%360)-180;   // 4.8.30: change in the shot's azimuth
         const apply=(cascade)=>{
+          if(!changed){showResult("Shot unchanged",[{lbl:"Pt #"+pt.Point,val:"No change"}]);return;}
           _takeSnapshot("Correct Shot #"+pt.Point);
           const old0={E:pt.Easting,N:pt.Northing,Z:pt.Elevation};
           pt.Easting=newE; pt.Northing=newN; pt.Elevation=newZ;
           pt.TrueAz=toDMS(((az%360)+360)%360); pt.HorizDist=d;
           if(!azKept&&pt.InstReading){   // 4.8.36: the reading follows, or Re-enter Raw Reading would undo this
             const ar=pt.HzMode==="AR"&&typeof pt.BSAz==="number";
-            pt.InstReading=_toDDMMSS(ar?az-pt.BSAz:az); pt.RawAz=pt.TrueAz;
+            _replaceShotReading(pt,_shotDMS(ar?az-pt.BSAz:az),az);
           }
-          if(do3D && za!=null){
+          if(do3D && za!=null && updated3D){
             const zr=za*Math.PI/180;
-            pt.ZenithAngle=_toDDMMSS(za);
-            pt.SlopeDist=(d/_csf())/Math.sin(zr);   // 4.8.24: measured (ground) slope distance
+            pt.ZenithAngle=zaText;
+            pt.ShotCSF=scale;
+            pt.SlopeDist=(d/scale)/Math.sin(zr);   // corrected ground SD
             pt.IH=ihv; pt.TH=thv;
           }
           if(cascade) _cascadeMove(pt,old0,dAz,cascade);
@@ -7833,21 +7852,24 @@ function _correctShot(pt,S){
         const ihDef=(parseFloat(pt.IH)||0).toFixed(3), thDef=(parseFloat(pt.TH)||0).toFixed(3);
         calculatorInput(`Instrument height IH (${units}) [${ihDef}]:`, ihDef, ihStr=>{
           if(ihStr===null)return;
-          const ihv=keep(ihStr,ihDef,parseFloat(pt.IH)||0); if(isNaN(ihv)){alert("Bad IH.");return;}
+          const ihv=keep(ihStr,ihDef,parseFloat(pt.IH)||0); if(!Number.isFinite(ihv)||ihv<0){alert("Bad IH.");return;}
           calculatorInput(`Target height TH (${units}) [${thDef}]:`, thDef, thStr=>{
             if(thStr===null)return;
-            const thv=keep(thStr,thDef,parseFloat(pt.TH)||0); if(isNaN(thv)){alert("Bad TH.");return;}
-            const dVcur=pt.Elevation - S.Elevation - ihv + thv - vert;
-            const zaCur=Math.atan2(curDist/_csf(), dVcur)*180/Math.PI;
+            const thv=keep(thStr,thDef,parseFloat(pt.TH)||0); if(!Number.isFinite(thv)||thv<0){alert("Bad TH.");return;}
+            const dVcur=pt.Elevation - S.Elevation - (pt.IH||0) + (pt.TH||0) - vert;
+            const zaCur=Math.atan2(curDist/scale, dVcur)*180/Math.PI;
             const zaDef=pt.ZenithAngle || _toDDMMSS(zaCur);
             calculatorInput(`Corrected vertical angle VA (DDD.MMSS, 90=level) [${zaDef}]:`, zaDef, zStr=>{
               if(zStr===null)return;
-              let za=!pt.ZenithAngle&&zStr===zaDef?zaCur:parseDMS(zStr); if(isNaN(za)||za<=0||za>=360||za===180){alert("Bad vertical angle (VA).");return;}
-              if(za>180) za=360-za;   // 4.8.24: reverse-face reading, folded like every other shot form
-              // 4.8.24: the vertical comes from the GROUND horizontal distance — d is
-              // on the grid (× CSF), which scaled the elevation difference by the CSF
-              const newZ = S.Elevation + ihv - thv + (d/_csf())/Math.tan(za*Math.PI/180) + vert;
-              proceed(newZ, za, ihv, thv);
+              const inferred=!pt.ZenithAngle&&zStr===zaDef;
+              let za=inferred?zaCur:parseDMS(zStr);
+              if(!Number.isFinite(za)||za<=0||za>=360||za===180){alert("Bad vertical angle (VA).");return;}
+              if(za>180)za=360-za;
+              const updated=d!==curDist||ihv!==(pt.IH||0)||thv!==(pt.TH||0)||zStr!==zaDef;
+              const rad=za*Math.PI/180;
+              if(updated&&(!Number.isFinite((d/scale)/Math.sin(rad))||Math.sin(rad)<=0.0001)){alert(_VERT_HD_MSG);return;}
+              const newZ=updated?S.Elevation+ihv-thv+(d/scale)/Math.tan(rad)+vert:pt.Elevation;
+              proceed(newZ,za,ihv,thv,inferred?_shotDMS(za):String(zStr),updated);
             });
           });
         });
@@ -16889,6 +16911,7 @@ function storeGpsPoint(){
 }
 
 /* — Pre-cache the visible area's tiles for offline use — */
+let _pinRuns=0;
 function cacheAreaOffline(){
   if(!satOn||!geoAnchor){alert("Turn imagery on first.");return;}
   const c=document.getElementById("plotCanvas");
@@ -16928,7 +16951,13 @@ function cacheAreaOffline(){
     if(navigator.serviceWorker&&navigator.serviceWorker.controller)
       navigator.serviceWorker.controller.postMessage({type:"PIN_TILES",on:!!on});
   }catch(e){}};
-  _pin(true);
+  if(++_pinRuns===1)_pin(true);
+  let released=false;
+  const finish=()=>{
+    if(released)return;
+    released=true;
+    if(--_pinRuns===0)_pin(false);
+  };
   const {close}=openModal((modal)=>{
     modal.innerHTML="<h2>⬇ Caching Tiles</h2><p class='info' id='tileProg'>0 / "+total+"</p>"+
       "<p class='info'>Tiles stay available offline once loaded. Zoom out further and repeat to cover more ground.</p>";
@@ -16939,12 +16968,12 @@ function cacheAreaOffline(){
     const im=new Image();im.crossOrigin="anonymous";
     const tick=()=>{done++;const el=document.getElementById("tileProg");
       if(el)el.textContent=done+" / "+total+(fail?" ("+fail+" failed)":"");};
-    im.onload=()=>{tick();if(done+fail>=total)_pin(false);};
-    im.onerror=()=>{fail++;tick();if(done+fail>=total)_pin(false);};
+    im.onload=()=>{tick();if(done===total)finish();};
+    im.onerror=()=>{fail++;tick();if(done===total)finish();};
     im.src=u;
   });
   // Safety net: never leave pinning on if some tiles never settle.
-  setTimeout(()=>_pin(false),120000);
+  if(!total)finish();else setTimeout(finish,120000);
 }
 
 /* — Combined plot-button toggle: imagery + live GPS together — */
@@ -19768,7 +19797,7 @@ const HELP_TOPICS = [
 <li><strong>2D:</strong> azimuth + horizontal distance for each face</li>
 <li><strong>3D:</strong> azimuth + vertical angle + slope distance for each face</li>
 </ul>
-<p>Offsets typed on Face 1 carry over to the Face 2 form. The ones showing on Face 2 are used.</p>
+<p>Offsets typed on Face 1 carry over to the Face 2 form. The ones showing on Face 2 are used. Keep target height the same for both faces.</p>
 <p>Face 2 readings are brought back to Face 1 automatically — works whether your instrument shows the plunged azimuth (+180°) or auto-corrects.</p>
 <h3>Error Report</h3>
 <p>The result shows the averaged shot plus your instrument's <strong>collimation error</strong> and (3D) <strong>vertical index error</strong>, in arc-seconds. Store the point or discard.</p>
@@ -20082,8 +20111,8 @@ const HELP_TOPICS = [
 <h3>Edit Coords / Desc</h3>
 <p>Edit any computed value directly.</p>
 <h3>Re-enter Raw Reading</h3>
-<p>Correct the instrument reading, distance, and in 3D mode: slope distance, zenith angle, HI, and TH. The app recomputes the point position from the original occupation and keeps the shot's lateral and vertical offsets. A shot taken as an angle right is re-entered as an angle right, turned from the backsight azimuth it was shot with. If the shot has been turned since it was read (its chain was rotated), you are offered its azimuth now instead of the old reading.</p>
-<p>If downstream points exist (points shot from this point or its children), you're offered to <strong>Rotate & Recompute Chain</strong> — applies the azimuth delta to every downstream shot and recomputes positions and elevations recursively.</p>
+<p>Correct the instrument reading, distance, and in 3D mode: slope distance, zenith angle, HI, and TH. Enter corrected grid HD or corrected ground SD before offsets. Leave the other distance as shown and it will be recalculated. A VA-only edit holds the recorded input type (SD for older jobs). The app uses the original station, keeps the offsets and preserves the shot scale when available. If the station is missing, the edit stops. A shot taken as an angle right is re-entered as an angle right, turned from the backsight azimuth it was shot with. If the shot has been turned since it was read (its chain was rotated), you are offered its azimuth now instead of the old reading.</p>
+<p>Preview changes to the chain, then choose <strong>Rotate &amp; shift chain</strong>, <strong>Shift chain only</strong> or <strong>This Point Only</strong>. Rotation follows the change in azimuth. Both chain options shift the downstream elevations by the change at this point.</p>
 <div class="tip">This is the field fix for a bad backsight or wrong instrument reading.</div>`},
 
   { id:"longpress", section:"Points & Data", title:"Long Press to Add Point",
