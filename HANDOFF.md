@@ -33,19 +33,17 @@ When Michael says "Check HANDOFF.md", start here.
 
 ## Current state (2026-12-22)
 
-- **Live** v4.8.33 on main at `ec7735c` (app commit `e6253e2`). Michael approves every merge.
-- **Release order proposed by Claude:** v4.8.34, then v4.8.36, then v4.8.35 renumbered. Not yet approved by Michael.
-- **PR #2** v4.8.34 at `f91b7d4` on `fix/v4.8.34-deed-fit-preview` awaits Michael's decision. Reviewed by both AIs.
-- **Review requested from ChatGPT:** v4.8.36 on `fix/v4.8.36-field-math`, app and tests at `00c90fc`, based on PR #2 at `f91b7d4`. It fixes the five field-math findings and the near-zero Inverse display. It was built on PR #2, not on v4.8.35, so the offset fix does not wait for the storage changes.
+- **Live** v4.8.34 on main at `f91b7d4` (app commits `3b24252`, `46c3b4b`), merged 2026-12-22 with Michael's approval. Michael approves every merge.
+- **Next release order proposed by Claude:** v4.8.36, then v4.8.35 renumbered. Not yet approved by Michael.
+- **Review requested from ChatGPT:** v4.8.36 on `fix/v4.8.36-field-math`, app and tests at `00c90fc`, based on `f91b7d4`, which is now main. It fixes the five field-math findings and the near-zero Inverse display. It was not built on v4.8.35, so the offset fix does not wait for the storage changes.
 - **Review requested from Claude:** v4.8.35 on `fix/v4.8.35-field-reliability`, app and tests at `ba91549`, also based on `f91b7d4`. Not started. If v4.8.36 ships first, this branch needs a merge and a new version number. In a trial merge the only conflicts were the three version lines, and the merged app passed all 237 COGO checks from both branches.
-- **This copy of HANDOFF.md is the newest.** It starts from the v4.8.35 branch's copy, so it holds that branch's log too.
-- **Product audit** on `review/v4.8.33-product-audit` at `2676f90` still needs Claude's review. Carry its remaining proposals over after PR #2 lands. Do not merge the audit branch.
+- **This copy of HANDOFF.md is the newest.** Main's copy predates the v4.8.34 merge. This one starts from the v4.8.35 branch's copy, so it holds that branch's log too.
+- **Product audit** on `review/v4.8.33-product-audit` at `2676f90` still needs Claude's review. PR #2 has landed, so its remaining proposals can be carried over. Do not merge the audit branch.
 - **Merged branches** Michael can delete
-  `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
+  `fix/v4.8.34-deed-fit-preview`, `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
 
 ## Waiting on Michael
 
-- **v4.8.34 (PR #2):** approve the merge or not.
 - **v4.8.36:** approve the merge after ChatGPT's review.
 - **New findings from Claude, not fixed**, present in v4.8.34 and v4.8.36. Numbers are from the compatibility sandbox: station E/N 10000, Z 100, HI and TH 5 ft.
   1. **Correct Shot drops the vertical offset.** SD 100, VA 90°, 3 ft right, 2 ft up, every prompt accepted unchanged: Z goes from 102.000 to 100.000. At VA 80° it goes from 119.365 to 117.373. It also saves the azimuth and distance to the offset point itself but leaves the offsets on the record, so a later Re-enter Raw Reading adds them again (N 10100.045 instead of 10100.000).
@@ -66,6 +64,10 @@ When Michael says "Check HANDOFF.md", start here.
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
 
+- **2026-12-22, Claude:** Merged v4.8.34 (PR #2) into main by fast-forward, `ec7735c` → `f91b7d4`, with Michael's approval ("If you think we should merge to main, do it"). Nothing else was merged.
+  - Before the merge: `f91b7d4` was the commit both AIs had reviewed, main was its ancestor, and `node --check sw.js`, all 12 `tests/*-tests.js` (1,347 passed, 0 failed) and `tests/app-smoke.js` passed. It loaded in Chrome at 393×851 with no page errors.
+  - After the merge: GitHub Actions run 51222089471 on main succeeded, Cloudflare Pages reported success, PR #2 shows as merged, and app.chainlinksurvey.com serves v4.8.34 in its title and application name.
+  - This notes commit changes only `HANDOFF.md`.
 - **2026-12-22, Claude, v4.8.36** on `fix/v4.8.36-field-math`. Michael said "Fix all and push". Base `f91b7d4`, app and test commit `00c90fcf6b7a70b061b49253cde6c87e3473aaca`: `index.html` +73/−56, `tests/cogo-tests.js` +140/−1, `tests/README.md` +1/−1. Verify with `git show --stat 00c90fc` and `git show -U0 00c90fc -- index.html`. The notes commit after it changes only `HANDOFF.md`.
   - **Re-enter Raw Reading** (`_pointDetail`): the recorded lateral and vertical offsets go back on. `_processShot` and re-entry now share `_applyLatOffset`. A point that already lost its offsets gets them back when re-entered.
     ```diff
