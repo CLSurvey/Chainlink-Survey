@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.46">
+<meta name="application-name" content="ChainLink-v4.8.47">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.46</title>
+<title>ChainLink Survey v4.8.47</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1460,7 +1460,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.46";
+const APP_VERSION = "4.8.47";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -2195,6 +2195,7 @@ function _jobCapture(){
     footKind: footKind==="intl"?"intl":"us",
     orientationOffset: orientationOffset||0,
     occupied: currentPoint?currentPoint.Point:null,
+    ...(window._relocateNew?{startPick:window._relocateNew}:{}),
     ngsMarks: JSON.parse(JSON.stringify((typeof _ngsMarks!=="undefined"&&_ngsMarks)||[])),
     ngsShow: (typeof _ngsShow==="undefined")?true:!!_ngsShow,
     ppmEnabled: !!_ppmEnabled,
@@ -2206,7 +2207,11 @@ function _jobCapture(){
 function _jobApply(blob){
   if(!blob) return;
   _jobDiskSeen=JSON.stringify(blob);
-  window._relocateNew=null; if(typeof _relocateTarget!=="undefined")_relocateTarget=null;
+  _dropMapPicks();
+  // 4.8.47: left or closed before the start point was picked: still waiting for it
+  if(blob.startPick&&Number.isFinite(blob.startPick.N+blob.startPick.E)&&blob.occupied==null){
+    window._relocateNew=blob.startPick; _relocateTarget=1; window._deferredJobSetup=_newJobSetup;
+  }
   points=Array.isArray(blob.points)?blob.points:[];
   pointCounter=points.length?points.reduce((m,p)=>p.Point>m?p.Point:m,0)+1:1;
   plotConnections=Array.isArray(blob.plotConnections)?blob.plotConnections:[];
@@ -2463,7 +2468,7 @@ function _jobAbortNew(){
   _showJobScreen();
 }
 function _stageNewJobScratch(){
-  _clearTransientMapSelections(false);
+  _clearTransientMapSelections(false); _dropMapPicks();
   points=[];plotConnections=[];
   if(typeof _polylines!=="undefined") _polylines=[];
   if(typeof _areaLabels!=="undefined") _areaLabels=[];
@@ -2575,8 +2580,7 @@ function jobNew(){
   },100);
 }
 function _startNewJob(jn,N,E,Z,deferSetup,noStart){
-  _clearTransientMapSelections(false);
-  window._relocateNew=null;
+  _clearTransientMapSelections(false); _dropMapPicks();
   _resetViewState();
   _orientationOffset_unused=0;orientationChosen=false;viewScale=1;viewOffsetX=viewOffsetY=0;
   // noStart: deed-first job — no point dropped where the user happens to be
@@ -2592,11 +2596,15 @@ function _startNewJob(jn,N,E,Z,deferSetup,noStart){
   jobName=jn;
   saveData();
   updateStatus();plotPoints();
+  // deferSetup=true parks the rest of the setup until the caller is ready (e.g. after
+  // the user long-presses the exact start point on imagery).
+  if(deferSetup) window._deferredJobSetup=_newJobSetup;
+  else _newJobSetup();
+}
+function _newJobSetup(){
   // Atmospheric setup, then offer a CSV copy in a folder.
   // 4.8.2: the orientation intro is gone (anyone running a gun knows to
   // orient it); the folder prompt now says the job already saves itself.
-  // deferSetup=true parks this chain until the caller is ready (e.g. after
-  // the user long-presses the exact start point on imagery).
   const _csfAsk=next=>{
     // 4.8.3: the grid scale factor belongs to a location — a new job used to
     // inherit the last job's without a word
@@ -2608,11 +2616,9 @@ function _startNewJob(jn,N,E,Z,deferSetup,noStart){
       });
     } else next();
   };
-  const _setupChain=()=>_csfAsk(()=>atmosphericSetup(()=>{
+  _csfAsk(()=>atmosphericSetup(()=>{
     _folderStep(false);
   }));
-  if(deferSetup) window._deferredJobSetup=_setupChain;
-  else _setupChain();
 }
 function jobLoad(){ if(!_jobLeaveOk()) return; _undoPersistNow(); _hideJobScreen(); setTimeout(()=>{if(!_jobRamLive) loadData();loadFromFile(true);},200); }
 function jobSettings(){ _hideJobScreen(); if(!_jobRamLive) loadData(); setTimeout(settingsMenu,300); }
@@ -2858,6 +2864,7 @@ function updateStatus() {
     `Pts:&nbsp;<b>${points.length}</b><br>`+
     `<span style="color:var(--muted)">${u}</span>`;
   document.getElementById("jobBadge").textContent = jobName;
+  if(window._relocateNew&&currentPoint) _finishStartPick();   // set up some other way: nothing left to pick
   // 4.8.7: a job that has only its start point shows where to go next
   try{ const cue=document.getElementById("firstShotCue");
     if(cue) cue.classList.toggle("visible", points.length===1 && !!currentPoint && points[0].Type==="Setup"); }catch(e){}
@@ -3217,16 +3224,31 @@ try{
   }
 }catch(e){}
 
+/* Waiting for a tap on the map: the start point of a new job, or where a deed begins.
+   4.8.47: opening any pop-up used to end the wait. The 2D/3D switch put Point 1 at the GPS
+   fix and started the rest of the job setup on top of it; a deed was dropped. Now the app
+   goes on waiting until the spot is tapped or ✕ on the banner is. */
+function _dropDeedPick(){ window._deedPobCalls=null; window._deedPobCb=null; window._deedPobLabel=null; }
+function _dropMapPicks(){   // another job is on screen
+  _dropDeedPick(); window._relocateNew=null; window._deferredJobSetup=null; window._pendingSetup=null; _relocateTarget=null;
+}
+function _finishStartPick(){   // the start point is in: the rest of the new-job setup, once nothing else is open
+  window._relocateNew=null; _relocateTarget=null;
+  const f=window._deferredJobSetup; window._deferredJobSetup=null;
+  if(f) setTimeout(()=>{ if(_modalStack.length) window._pendingSetup=f; else f(); },50);
+}
+function _pickCancelAsk(){   // ✕ on the banner
+  if(window._deedPobCalls||window._deedPobCb){ _dropDeedPick(); plotPoints(); _notify("Deed not placed. Open the Deed Plotter to try again."); return; }
+  if(!window._relocateNew) return;
+  openModal((modal,close)=>{
+    modal.innerHTML="<h2>Start Point</h2><p class='info'>Point 1 is not placed yet.</p>";
+    const mk=(t,cls,fn)=>{const b=document.createElement("button");b.className="btn "+cls;b.textContent=t;b.onclick=fn;modal.appendChild(b)};
+    mk("Keep picking on the imagery","ok",close);
+    mk("📡 Put it at the GPS position","blue",()=>{ const f=window._relocateNew; close(); if(!f) return;
+      window._relocateNew=null; _placeStartPoint(f.N,f.E,f.Z); saveData(); updateStatus(); plotPoints(); _finishStartPick(); });
+  });
+}
 function openModal(buildFn, opts){
-  if(typeof _relocateTarget!=="undefined"&&_relocateTarget!=null){
-    _relocateTarget=null;setTimeout(plotPoints,0);
-    // GPS start + tap abandoned before a spot was picked: Point 1 goes at
-    // the GPS fix after all, so the job still has its start point
-    if(window._relocateNew){const f=window._relocateNew;window._relocateNew=null;_placeStartPoint(f.N,f.E,f.Z);saveData();updateStatus();}
-    if(window._deferredJobSetup){window._pendingSetup=window._deferredJobSetup;window._deferredJobSetup=null;}
-  }
-  if(window._deedPobCalls){window._deedPobCalls=null;setTimeout(plotPoints,0);}
-  if(window._deedPobCb){window._deedPobCb=null;window._deedPobLabel=null;setTimeout(plotPoints,0);}
   const ov=document.createElement("div"); ov.className="modal-overlay";
   // 4.8.4: Job Manager (z 8000) covered every modal (z 500) it opened — the
   // ✕ delete confirm appeared behind it, so the button seemed dead
@@ -14455,6 +14477,7 @@ function _deedFromPolyline(calls,i){
   });
 }
 function _deedPickPOB(calls){
+  _dropDeedPick();
   openModal((modal,close)=>{
     modal.innerHTML="<h2>Point of Beginning</h2><p class='info'>Where does the first call start?</p>";
     const mk=(t,cls,fn)=>{const b=document.createElement("button");b.className="btn "+cls;b.textContent=t;b.onclick=fn;modal.appendChild(b)};
@@ -14863,6 +14886,7 @@ function _deedResolveFigures(figs,E,N){
     _deedFlagAction(_dfs).concat((function(){const need=_deedPlot.figures.map((f,i)=>({f,i})).filter(x=>x.f.autoStacked);if(!need.length)return [];return [{txt:"🖐 Place "+(need.length===1?("“"+need[0].f.name.split(" (")[0]+"” now"):("the "+need.length+" unresolved figures now")),cls:"ok",fn:()=>{if(need.length===1){_deedAdjustScope=need[0].i;_deedAdjustStart();}else _deedMovePicker();}}];})()));
 }
 function _deedPlaceFigures(figs){
+  _dropDeedPick();
   openModal((modal,close)=>{
     modal.innerHTML="<h2>Place the Record</h2><p class='info'>One Point of Beginning places everything: tied carve-outs position themselves from their tie courses; untied figures can be dragged after.</p>";
     const mk=(t,cls,fn)=>{const b=document.createElement("button");b.className="btn "+cls;b.textContent=t;b.onclick=fn;modal.appendChild(b)};
@@ -15111,6 +15135,7 @@ function _deedFromPdf(file,prevText){
       _deedPasteModal(prevText||"");});
 }
 function _deedPasteModal(prefill){
+  _dropDeedPick();
   openModal((modal,close)=>{
     modal.innerHTML="<h2>📜 Deed Plotter</h2><p class='info'>Get the deed text into the box — the app reads the calls; you review them; it plots on the map.</p>"+
       "<details style='border:1px solid var(--border2);border-radius:8px;padding:8px 11px;margin:4px 0 8px;background:var(--accent-lo)'>"+
@@ -15341,6 +15366,7 @@ function _jobMoveMenu(scope){
 }
 
 function _deedAdjustStart(){
+  _dropDeedPick();
   // a mistaken LOCK IN must be undoable: snapshot before any movement.
   // Mark both stacks first, so a CANCEL leaves undo/redo exactly as found
   // (no spurious entry, no destroyed redo chain).
@@ -17410,6 +17436,16 @@ function _latLonEntry(title,cb){
     setTimeout(()=>{try{inp.focus();}catch(e){}},60);
   });
 }
+/* 4.8.47: ground elevation for a new job. On a weak signal it takes up to 10 s, and nothing on
+   screen said so: whatever was opened meanwhile was closed again or stacked on. */
+function _startElev(lat,lon,cb){
+  let done=false; const fin=(v,src)=>{ if(done) return; done=true; box.close(); cb(v,src); };
+  const box=openModal((modal)=>{
+    modal.innerHTML="<h2>⛰ Ground Elevation</h2><p class='info'>Looking it up for this spot…</p>";
+    const b=document.createElement("button");b.className="btn";b.textContent="Skip — I'll type it";b.onclick=()=>fin(null,null);modal.appendChild(b);
+  });
+  _fetchGroundElev(lat,lon,fin);
+}
 /* — New-job start from a pasted position — */
 function _latLonStartFlow(jn){
   _latLonEntry("Start Position",(lat,lon)=>{
@@ -17417,7 +17453,7 @@ function _latLonStartFlow(jn){
     if(!zone){alert("No coordinate zone covers that position.");return;}
     const p=_projForward(lat,lon,zone), u=_m2u();
     const Nu=p.N*u, Eu=p.E*u;
-    _fetchGroundElev(lat,lon,(ge,src)=>{
+    _startElev(lat,lon,(ge,src)=>{
       const def=ge!=null?ge.toFixed(1):"100";
       calculatorInput("Start Elev"+(src?" ("+src+")":"")+":",def,ev=>{
         const Z=parseFloat(ev===null||ev===""?def:ev);
@@ -17437,7 +17473,7 @@ function _latLonStartFlow(jn){
 
 function _gridStartFlow(jn){
   _gridCoordEntry((lat,lon,zone,Nu,Eu)=>{
-    _fetchGroundElev(lat,lon,(ge,src)=>{
+    _startElev(lat,lon,(ge,src)=>{
       const def=ge!=null?ge.toFixed(1):"100";
       calculatorInput("Start Elev"+(src?" ("+src+")":"")+":",def,ev=>{
         const Z=parseFloat(ev===null||ev===""?def:ev);
@@ -17463,27 +17499,27 @@ function _gpsStartFlow(jn,fineTune){
     if(fineTune){
       // Streamlined path (fine-tune or deed): zero dialogs before the map.
       // Zone auto-selected (change later via 🛰 menu → Re-anchor);
-      // elevation auto-filled from USGS (edit later if needed).
+      // elevation auto-filled from USGS at the picked spot (edit later if needed).
       const zone=_spcCandidates(lat,lon)[0]||_utmZoneFor(lat,lon);
       const p=_projForward(lat,lon,zone), u=_m2u();
-      _fetchGroundElev(lat,lon,(ge)=>{
-        const startZ=ge!=null?parseFloat(ge.toFixed(1)):100;
-        // 4.8.4: no Point 1 yet — it is created where the user long-presses
-        // (it used to appear at the GPS fix first and then jump)
-        _startNewJob(jn,p.N*u,p.E*u,startZ,true,true);
-        _setAnchor(lat,lon,zone,p.E*u,p.N*u);
-        satOn=true;saveData();_syncSatBtn();
-        _zoomToGround(units==="ft"?300:100);
-        closeAllModals();
-        if(fineTune==="deed"){ _deedPasteModal(""); }
-        else { window._relocateNew={N:p.N*u,E:p.E*u,Z:startZ}; _relocateTarget=1; plotPoints(); }
-      });
+      // 4.8.4: no Point 1 yet — it is created where the user long-presses
+      // (it used to appear at the GPS fix first and then jump)
+      _startNewJob(jn,p.N*u,p.E*u,100,true,true);
+      _setAnchor(lat,lon,zone,p.E*u,p.N*u);
+      satOn=true;_syncSatBtn();
+      if(fineTune!=="deed"){ window._relocateNew={N:p.N*u,E:p.E*u,Z:100}; _relocateTarget=1; }
+      saveData();updateStatus();
+      _zoomToGround(units==="ft"?300:100);
+      if(fineTune==="deed"){ _deedPasteModal(""); return; }
+      // 4.8.47: the map does not wait for the elevation here
+      const at=window._relocateNew;
+      _fetchGroundElev(lat,lon,ge=>{ if(ge!=null&&window._relocateNew===at){ at.Z=parseFloat(ge.toFixed(1)); saveData(); } });
       return;
     }
     _zonePick(lat,lon,zone=>{
       if(!zone){jobNewManual(jn);return;}
       const p=_projForward(lat,lon,zone), u=_m2u();
-      _fetchGroundElev(lat,lon,(ge,src)=>{
+      _startElev(lat,lon,(ge,src)=>{
         const def=ge!=null?ge.toFixed(1):"100";
         calculatorInput("Start Elev"+(src?" ("+src+")":"")+":",def,ev=>{
         const Z=parseFloat(ev===null||ev===""?def:ev);
@@ -18521,25 +18557,25 @@ function plotPoints(extCtx,extW,extH){
     ctx.fillStyle="#ffd9cf";ctx.fillText("\u2715 Cancel",cx2+bw/2,by+bh/2);
     ctx.restore();
   }else{window._jobLockBtn=null;window._jobCancelBtn=null;}
-  if((window._deedPobCalls||window._deedPobCb)&&!extCtx){
+  // The banner of a spot to tap, with ✕ at its end, below the ? button (4.8.47)
+  const pickBar=(txt,bY,bg,fg)=>{
     ctx.save();
-    ctx.font="bold 12px 'Courier New',monospace";ctx.textAlign="center";ctx.textBaseline="top";
-    const txt="✛ "+_pressWord()+" the "+(window._deedPobLabel?window._deedPobLabel+" start":"Point of Beginning");
-    const tw=ctx.measureText(txt).width;
-    ctx.fillStyle="rgba(10,90,100,.85)";ctx.fillRect(w/2-tw/2-12,34,tw+24,22);
-    ctx.fillStyle="#bff3fa";ctx.fillText(txt,w/2,39);
+    ctx.font="bold 12px 'Courier New',monospace";ctx.textAlign="center";ctx.textBaseline="middle";
+    const tw=ctx.measureText(txt).width, x0=w/2-(tw+54)/2;
+    ctx.fillStyle=bg;ctx.fillRect(x0,bY,tw+54,28);
+    ctx.fillStyle=fg;ctx.fillText(txt,x0+12+tw/2,bY+14);
+    ctx.fillStyle="rgba(255,255,255,.16)";ctx.fillRect(x0+tw+24,bY,30,28);
+    ctx.fillStyle="#ffffff";ctx.fillText("✕",x0+tw+39,bY+14);
     ctx.restore();
-  }
+    window._pickStopBtn={x:x0+tw+39,y:bY+14,r:24};
+  };
+  if(!extCtx) window._pickStopBtn=null;
+  const deedPick=window._deedPobCalls||window._deedPobCb;
+  if(deedPick&&!extCtx) pickBar("✛ "+_pressWord()+" the "+(window._deedPobLabel?window._deedPobLabel+" start":"Point of Beginning"),_gpsStakeTarget?108:62,"rgba(10,90,100,.9)","#bff3fa");
   try{ _drawLiveGps(ctx,w,h,T); }catch(e){}
-  if(_relocateTarget!=null&&!extCtx){
-    ctx.save();
-    ctx.font="bold 12px 'Courier New',monospace";ctx.textAlign="center";ctx.textBaseline="top";
-    const bY=_gpsStakeTarget?108:34;
-    const txt="✛ "+_pressWord()+" the exact spot for Pt "+_relocateTarget;
-    const tw=ctx.measureText(txt).width;
-    ctx.fillStyle="rgba(120,80,10,.85)";ctx.fillRect(w/2-tw/2-12,bY,tw+24,22);
-    ctx.fillStyle="#ffe4a8";ctx.fillText(txt,w/2,bY+5);
-    ctx.restore();
+  if(_relocateTarget!=null&&!deedPick&&!extCtx){
+    let n=_relocateTarget; if(window._relocateNew) while(points.some(p=>p.Point===n)) n++;
+    pickBar("✛ "+_pressWord()+" the exact spot for Pt "+n,_gpsStakeTarget?108:62,"rgba(120,80,10,.9)","#ffe4a8");
   }
 }
 
@@ -18720,10 +18756,10 @@ function zoomToOccupied(){
     }
     // Relocate mode: move the target point here instead of adding one
     if(_relocateTarget!=null){
-      let pt=points.find(p=>p.Point===_relocateTarget);
-      _relocateTarget=null;
       const fresh=window._relocateNew; window._relocateNew=null;
-      if(!pt&&fresh) pt=_placeStartPoint(worldN,worldE,fresh.Z);   // 4.8.4: first placement
+      let pt=fresh?null:points.find(p=>p.Point===_relocateTarget);   // a new start never moves a point that is there
+      _relocateTarget=null;
+      if(fresh) pt=_placeStartPoint(worldN,worldE,fresh.Z);   // 4.8.4: first placement
       else if(pt) _takeSnapshot("Reposition Pt #"+pt.Point);
       if(pt){
         pt.Easting=worldE; pt.Northing=worldN;
@@ -18731,16 +18767,15 @@ function zoomToOccupied(){
         // Fresh fine-tune start: re-fetch ground elevation AT THE PICKED SPOT
         // (the first fetch was at the GPS fix, which can sit on different
         // ground — matters on slopes)
-        if(window._deferredJobSetup&&geoAnchor){
-          const ll=_jobToLL(worldE,worldN);
-          if(ll)_fetchGroundElev(ll.lat,ll.lon,(ge)=>{
-            if(ge!=null){pt.Elevation=parseFloat(ge.toFixed(1));saveData();updateStatus();}
+        if(fresh&&geoAnchor){
+          const ll=_jobToLL(worldE,worldN), z0=pt.Elevation;
+          if(ll)_fetchGroundElev(ll.lat,ll.lon,(ge)=>{   // late answer: not over a typed elevation or under a shot
+            if(ge!=null&&points.includes(pt)&&pt.Elevation===z0&&!points.some(q=>q.From===pt.Point)){pt.Elevation=parseFloat(ge.toFixed(1));saveData();updateStatus();}
           });
         }
-        saveData();updateStatus();
-        if(window._deferredJobSetup){
-          const f=window._deferredJobSetup;window._deferredJobSetup=null;f();
-        }else{
+        saveData();updateStatus();plotPoints();
+        if(fresh) _finishStartPick();
+        else{
           showResult("✓ Point #"+pt.Point+" repositioned",[
             {lbl:"N:",val:worldN.toFixed(3)},{lbl:"E:",val:worldE.toFixed(3)},
             {lbl:"Basis:",val:"placed on imagery by eye"}]);
@@ -18851,7 +18886,7 @@ function zoomToOccupied(){
   let isPinching = false;
 
   // Long press state
-  let _lpTimer=null, _lpStartX=0, _lpStartY=0;
+  let _lpTimer=null, _lpStartX=0, _lpStartY=0, _lpFired=false;
 
   canvas.addEventListener("touchstart",e=>{
     if(_deedAdjust||_jobAdjust){
@@ -18887,6 +18922,7 @@ function zoomToOccupied(){
         const Y=n=>h-(n*T.scale+T.offY);
         const hitPt=points.find(p=>Math.hypot(X(p.Easting)-mx,Y(p.Northing)-my)<PT_THRESH);
         if((!hitPt||_relocateTarget!=null||window._deedPobCalls||window._deedPobCb) && !_areaMode && !window._connClickActive){
+          _lpFired=true;
           if(navigator.vibrate) navigator.vibrate(40);
           _longPressAddPoint(worldE, worldN);
         }
@@ -18897,6 +18933,8 @@ function zoomToOccupied(){
   canvas.addEventListener("touchend",e=>{
     if(_deedAdjust||_jobAdjust){window._daPrev=e.touches.length?[...e.touches].map(t=>({x:t.clientX,y:t.clientY})):null;}
     clearTimeout(_lpTimer); _lpTimer=null;
+    // 4.8.47: lifting the finger after a long-press is not a tap on what just opened under it
+    if(_lpFired){ _lpFired=false; if(e.cancelable) e.preventDefault(); }
     if(isPinching && e.touches.length===1){
       lastX=e.touches[0].clientX;
       lastY=e.touches[0].clientY;
@@ -18905,7 +18943,7 @@ function zoomToOccupied(){
       isPinching = false;
       lastTouches = null;
     }
-  },{passive:true});
+  },{passive:false});
 
   canvas.addEventListener("touchmove",e=>{
     e.preventDefault();
@@ -19032,6 +19070,8 @@ function zoomToOccupied(){
       else if(inBtn(window._jobCancelBtn)) _jobAdjustEnd(false);
       return;
     }
+    const pb=window._pickStopBtn;
+    if(pb&&Math.hypot(mx-pb.x,my-pb.y)<=pb.r){ _pickCancelAsk(); return; }
     // ⚠ outside-parent badge: tap = move that figure directly
     if(window._ngsHits&&window._ngsHits.length){
       const hitN=window._ngsHits.find(t=>Math.hypot(mx-t.x,my-t.y)<=14);
@@ -19735,7 +19775,7 @@ const HELP_TOPICS = [
 <p>You'll then be asked how to place your starting point. There are six ways in:</p>
 <ul>
 <li><strong>📡 GPS Start (State Plane)</strong> — stand at the point. The phone's GPS puts the job on your state's official coordinate grid, fills in the real ground elevation, and turns on aerial imagery, all automatically.</li>
-<li><strong>📡 GPS Start + tap exact spot on imagery</strong> — same thing, but you place the point by eye on the photo instead of trusting the fix. Useful when you can see the corner you're standing on and the GPS is drifting.</li>
+<li><strong>📡 GPS Start + tap exact spot on imagery</strong> — same thing, but you place the point by eye on the photo instead of trusting the fix. The app waits for your long-press, so you can switch 2D/3D or change the imagery first. Tap ✕ on the banner to use the GPS position after all. Useful when you can see the corner you're standing on and the GPS is drifting.</li>
 <li><strong>📜 Plot a deed first (no start point)</strong> — skips the start point entirely and opens the Deed Plotter. For office work: read the record in, then go find it.</li>
 <li><strong>🌐 Paste Lat / Lon (Google Maps)</strong> — paste a coordinate copied out of Google Maps or a text message. The job lands on the grid without you being on site.</li>
 <li><strong>🎯 Known Grid Coordinate (SPC / UTM)</strong> — type a published State Plane or UTM northing and easting. This is the one to use when you have real control to start from.</li>

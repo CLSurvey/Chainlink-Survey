@@ -1,5 +1,5 @@
 // field-tests.js — regression checks for the 4.8.19 field-session findings
-// and the 4.8.20 curve / offset-staking findings.
+// and the 4.8.20 curve / offset-staking findings, and the 4.8.47 new-job start.
 // Runs the whole app in the compat sandbox (no browser).
 //   node tests/field-tests.js [path/to/index.html]
 'use strict';
@@ -190,5 +190,56 @@ console.log('— Curve: Stake to Arc, 10 ft outside, angle right + 3D —');
 console.log('— Curve: delta shown in d-m-s —');
 t('no decimal-degree delta left', !/Delta:"?,\s*val:[^}]*toFixed\(4\)\+"(°|\\u00b0)"/.test(html));
 
-console.log('\n'+pass+' passed, '+fail+' failed');
-process.exit(fail?1:0);
+(async()=>{
+  console.log('— 4.8.47: a new job waits for the tap, whatever pop-up opens meanwhile —');
+  // The app in full, with a phone GPS, an elevation service that answers when told to, and the map's long-press handler within reach.
+  const app=()=>{
+    const a=makeApp(html.replace('function _longPressAddPoint(worldE, worldN){','window.__press=(e,n)=>{window._lpLast=0;_longPressAddPoint(e,n)};function _longPressAddPoint(worldE, worldN){'),{});
+    if(a.loadError)throw a.loadError;
+    a.run(`loadData();window.__setup=0;atmosphericSetup=d=>{window.__setup++;d()};_folderStep=()=>{};plotPoints=()=>{};window.__said=[];alert=_notify=m=>window.__said.push(String(m));
+      navigator.geolocation={getCurrentPosition:ok=>ok({coords:{latitude:34.0128,longitude:-86.0102,accuracy:10}}),watchPosition:()=>1,clearWatch(){}};
+      window.__elev=[];_fetchGroundElev=(la,lo,cb)=>window.__elev.push(cb);
+      _startNewJob("OLD",1000,1000,50);closeAllModals();surveyMode="3D";saveData();window.__setup=0;
+      window.__tapStart=n=>{_stageNewJob();_gpsStartFlow(n,true);while(window.__elev.length)window.__elev.shift()(null,null);};
+      window.__s=()=>({job:jobName,pts:points.map(p=>[p.Point,Math.round(p.Northing),Math.round(p.Easting),p.Elevation]),wait:_relocateTarget,occ:currentPoint?currentPoint.Point:null,open:_modalStack.length,setup:window.__setup});`);
+    return a;
+  };
+  const S=a=>JSON.parse(a.run('JSON.stringify(window.__s())')), nap=ms=>new Promise(r=>setTimeout(r,ms||30));
+  let a,s,q;
+  for(const [name,code] of [['the 2D/3D switch','_modeSwitchPrompt();const m=1;closeAllModals();setMode("2D")'],['a message','showResult("x",[])'],['a question','confirmDialog("x",()=>{})'],['the Deed Plotter menu','deedPlotterMenu()'],['Settings','settingsMenu()']]){
+    a=app(); q=sr(a,`(()=>{window.__tapStart("NEW");const w=JSON.stringify(window.__s());${code};return w})()`); s=S(a);
+    t(name+' while it waits: no point appears, no setup starts',/"wait":1/.test(q)&&s.pts.length===0&&s.wait===1&&s.setup===0&&s.job==='NEW',{q,s});
+    sr(a,'closeAllModals()');await nap(80);sr(a,'window.__press(602600,1278100)');await nap(80);s=S(a);
+    t('… then the long-press places Point 1 there and the setup runs once',s.pts.length===1&&s.pts[0][1]===1278100&&s.pts[0][2]===602600&&s.occ===1&&s.wait===null&&s.setup===1,s);
+  }
+  a=app();sr(a,'_stageNewJob();_gpsStartFlow("NEW",true)');s=S(a);
+  t('the map is ready at once, not after the elevation look-up',s.job==='NEW'&&s.wait===1&&s.open===0,s);
+  sr(a,'const c=window.__elev.shift();c(561.24,"USGS");window.__press(602600,1278100)');s=S(a);
+  t('the elevation that came in meanwhile is used',s.pts.length===1&&s.pts[0][3]===561.2,s);
+  sr(a,'window.__elev.shift()(548.77,"USGS")');s=S(a);
+  t('and the one for the picked spot replaces it',s.pts[0]&&s.pts[0][3]===548.8,s);
+  a=app();sr(a,'window.__tapStart("NEW");window.__press(602600,1278100);points[0].Elevation=600');sr(a,'window.__elev.shift()(548.77,"USGS")');s=S(a);
+  t('a late elevation does not replace one typed by hand',s.pts[0]&&s.pts[0][3]===600,s);
+  // left before the spot is picked
+  a=app();sr(a,'window.__tapStart("NEW")');q=sr(a,'(()=>{const n=_activeJobId,o=_jobIndex().find(j=>j.name==="OLD").id;_jobCommitActive();_jobOpen(o);const x=JSON.stringify(window.__s());_jobOpen(n);return x})()');s=S(a);
+  t('another job opened meanwhile does not wait for a start point',/"job":"OLD"/.test(q)&&/"wait":null/.test(q),q);
+  t('back in the new job it waits again',s.job==='NEW'&&s.wait===1&&s.pts.length===0,s);
+  sr(a,'window.__press(602600,1278100)');await nap(80);s=S(a);t('… and takes the spot, with the setup once',s.pts.length===1&&s.setup===1,s);
+  q=sr(a,'JSON.stringify(_jobCapture()).includes("startPick")');t('nothing about it stays in the job once placed',q===false&&s.pts.length===1,q);
+  const b=app();sr(b,'window.__tapStart("NEW")');const again=makeApp(html,{...b.store});sr(again,'loadData()');
+  q=sr(again,'JSON.stringify([jobName,points.length,_relocateTarget])');t('the app closed and opened while waiting: it still waits',q==='["NEW",0,1]',q);
+  // another way to a start point
+  a=app();sr(a,'window.__tapStart("NEW");points.push({Point:1,Northing:5,Easting:6,Elevation:7,Type:"Manual",Flag:""});currentPoint=points[0];updateStatus()');await nap(80);s=S(a);
+  t('set up on another point: the wait ends, the setup runs once',s.wait===null&&s.setup===1&&s.pts.length===1,s);
+  a=app();sr(a,'window.__tapStart("NEW");points.push({Point:1,Northing:5,Easting:6,Elevation:7,Type:"Manual",Flag:""});window.__press(602600,1278100)');s=S(a);
+  t('a point that is already #1 is not moved: the start gets the next number',s.pts.some(p=>p[0]===1&&p[1]===5&&p[2]===6)&&s.occ===2,s);
+  // a deed about to be placed
+  a=app();q=sr(a,`(()=>{const c=parseDeedFigures("Beginning at a pin; thence N 10°00' E 100 feet; thence S 80°00' E 100 feet; thence S 10°00' W 100 feet; thence N 80°00' W 100 feet to the point of beginning.")[0].calls;
+    window._deedPobCalls=c;_modeSwitchPrompt();closeAllModals();window.__press(1200,1300);return JSON.stringify([!!_deedPlot,points.length,_deedPlot&&Math.round(_deedPlot.figures[0].pobE)])})()`);
+  t('a deed waiting for its place survives a pop-up',/^\[true,\d+,1200\]$/.test(q),q);
+  // the ordinary GPS start: nothing hidden while it looks up the elevation
+  a=app();q=sr(a,`(()=>{_zonePick=(la,lo,cb)=>cb(_spcCandidates(la,lo)[0]);let asked=0;calculatorInput=(l,d,cb)=>{asked++;cb(d)};_stageNewJob();_gpsStartFlow("NEW",false);const during=_modalStack.length;window.__elev.shift()(561.2,"USGS");return JSON.stringify([during,asked,points.length,points[0]&&points[0].Elevation])})()`);
+  t('ordinary GPS start: the look-up holds the screen, then asks once',q==='[1,1,1,561.2]',q);
+  console.log('\n'+pass+' passed, '+fail+' failed');
+  process.exit(fail?1:0);
+})();
