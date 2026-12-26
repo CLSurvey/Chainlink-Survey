@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.45">
+<meta name="application-name" content="ChainLink-v4.8.46">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.45</title>
+<title>ChainLink Survey v4.8.46</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1460,7 +1460,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.45";
+const APP_VERSION = "4.8.46";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -3073,6 +3073,7 @@ function _buildQuadKeyboard(container, onUpdate, opts){
       if(k==="CLR"){ state.val=""; }
       else if(k==="⌫"){ state.val=state.val.slice(0,-1); }
       else if(k==="+/-"){ /* no-op */ }
+      else if(k==="."&&state.val.includes(".")){ /* 4.8.46: one decimal point */ }
       else { state.val+=k; }
       _refreshButtons(); _emit();
     };
@@ -3285,6 +3286,7 @@ function calculatorInput(label,defaultVal,cb){
             disp().textContent=v.startsWith("-")?v.slice(1):"-"+v;
           }
         } else {
+          if(k==="."&&!fresh&&disp().textContent.includes(".")) return;   // 4.8.46: one decimal point
           if(fresh){ disp().textContent=""; fresh=false; }
           disp().textContent+=k;
         }
@@ -6345,6 +6347,8 @@ function _shotForm(prefillDesc, autoLine, onStore, pre, edit){
         // Standard Numpad
         const np = document.createElement("div"); np.className="sf-numpad";
         const appendDigit = d => {
+          // 4.8.46: one decimal point. 100..25 was stored as 100
+          if(d==="." && !freshFields.has(activeField) && fields[activeField].includes(".")) return;
           if(freshFields.has(activeField)){
             fields[activeField] = d;
             freshFields.delete(activeField);
@@ -6701,16 +6705,16 @@ function _twoFaceParse(fields,is3D,occ){
   const az=((azRaw%360)+360)%360;
   let dist=parseFloat(fields.dist);
   if(isNaN(dist)||dist<=0) return null;
-  // same corrections as a normal shot; the CSF on the horizontal part only (4.8.22)
+  // 4.8.46: the readings, with the settings they were read under and the backsight
+  const o=occ||currentPoint, m=_measNow(), bs=fields._ar?{az:_bsAzimuth(o),pt:o.bsPt}:null;
   const lat=parseFloat(fields.offLat)||0, vert=parseFloat(fields.offVert)||0;
-  if(!is3D) return {az, hd:_applyPPM(dist+prismConstant), ar, lat, vert:0};
+  if(!is3D) return {az, dist, m, bs, ar, lat, vert:0};
   const va=parseDMS(fields.va);
   // Face 2 (reverse) zeniths read 180–360 — they are valid, not errors (4.7.25)
   if(isNaN(va)||va<0||va>=360) return null;
-  const sd=_formSD(dist,va);   // null: an HD with a vertical sight (4.8.36)
-  if(sd===null) return null;
+  if(_formSD(dist,va,m)===null) return null;   // an HD with a vertical sight (4.8.36)
   const th=parseFloat(fields.th)||0;
-  return {az, va, sd, th, ar, lat, vert};
+  return {az, va, dist, m, bs, th, ar, lat, vert};
 }
 
 // Face 1 -> (flip prompt) -> Face 2, both through the normal shot form.
@@ -6752,33 +6756,35 @@ function _twoFaceReduce(occ,is3D,f1,f2){
   const az2corr=_f2AzCorr(f1.az,f2.az);
   const avgAz=_circMean(f1.az,az2corr);
   const collimErr=((az2corr-f1.az+540)%360-180)/2;   // signed horizontal collimation (half the face difference)
-  if(!is3D){
-    const avgHD=(f1.hd+f2.hd)/2;
-    const s=computeShot2D(occ,avgAz,avgHD), {E,N}=_applyLatOffset(s.E,s.N,avgAz,lat);
-    _showTwoFaceResult(avgAz,avgHD,null,null,collimErr,null,E,N,s.Z,occ,false,lat,vert);
-  } else {
+  let avgVA=null, indexErr=null;
+  if(is3D){
     // Fold any reverse-face zenith (>180) to its direct equivalent. The index
     // error is only defined when one face is direct and the other reverse.
     const fold=v=>v>180?360-v:v;
-    const avgVA=(fold(f1.va)+fold(f2.va))/2;
-    const avgSD=(f1.sd+f2.sd)/2;
-    const oneEach=(f1.va>180)!==(f2.va>180);
-    const indexErr=oneEach?(f1.va+f2.va-360)/2:null;  // vertical index error
-    const ih=occ.ih||0, th=f1.th||0;
-    const s=computeShot3D(occ,avgAz,avgSD,avgVA,ih,th,_csf()), {E,N}=_applyLatOffset(s.E,s.N,avgAz,lat);
-    _showTwoFaceResult(avgAz,avgSD,avgVA,s.hd,collimErr,indexErr,E,N,s.Z+vert,occ,true,lat,vert,ih,th);
+    avgVA=(fold(f1.va)+fold(f2.va))/2;
+    if((f1.va>180)!==(f2.va>180)) indexErr=(f1.va+f2.va-360)/2;  // vertical index error
   }
+  // 4.8.46: the average is kept as a reading: SD or HD, prism, PPM and scale factor as they were.
+  // Settings changed between the faces: each distance is corrected first, and that average is kept.
+  let m=f1.m, d1=f1.dist, d2=f2.dist;
+  if(["mode","k","atm","csf"].some(k=>f1.m[k]!==f2.m[k])){
+    const fix=f=>is3D?_formSD(f.dist,f.va,f.m):(f.dist+f.m.k)*f.m.atm*f.m.csf/f2.m.csf;
+    m={mode:"SD",k:0,atm:1,csf:f2.m.csf}; d1=fix(f1); d2=fix(f2);
+  }
+  const r={az:avgAz,dist:(d1+d2)/2,va:avgVA,ih:is3D?occ.ih||0:0,th:is3D?f1.th||0:0,lat,vert,m};
+  const a=f1.bs, b=f2.bs, bs=a&&b&&a.pt===b.pt&&Math.abs(a.az-b.az)<1e-9?a:null;   // both turned from one backsight
+  _showTwoFaceResult(r,_shotCalc(occ,r),bs,collimErr,indexErr,occ);
 }
 
-function _showTwoFaceResult(avgAz,avgSD,avgVA,hd,collimErr,indexErr,E,N,Z,occ,is3D,lat,vert,ih,th){
-  const ptNum=pointCounter;
+function _showTwoFaceResult(r,c,bs,collimErr,indexErr,occ){
+  const ptNum=pointCounter, is3D=r.va!==null, {lat,vert}=r, {E,N,Z}=c;
   const rows=[
-    {lbl:"Avg Azimuth:", val:fmtBrg(avgAz)},
-    {lbl:"Avg Dist:",    val:avgSD.toFixed(3)+" "+units},
+    {lbl:"Avg Azimuth:", val:fmtBrg(r.az)},
+    {lbl:"Avg Dist:",    val:(is3D?c.sd:c.hd).toFixed(3)+" "+units},
   ];
-  if(is3D && avgVA!==null){
-    rows.push({lbl:"Avg Vert Angle:",val:toDMS(avgVA)});
-    rows.push({lbl:"Horiz Dist:",    val:(hd||0).toFixed(3)+" "+units});
+  if(is3D){
+    rows.push({lbl:"Avg Vert Angle:",val:toDMS(r.va)});
+    rows.push({lbl:"Horiz Dist:",    val:c.hd.toFixed(3)+" "+units});
   }
   if(lat)  rows.push({lbl:"Lat Off:", val:(lat>0?"R ":"L ")+Math.abs(lat).toFixed(3)+" "+units});
   if(vert) rows.push({lbl:"Vert Off:",val:(vert>0?"U ":"D ")+Math.abs(vert).toFixed(3)+" "+units});
@@ -6794,12 +6800,10 @@ function _showTwoFaceResult(avgAz,avgSD,avgVA,hd,collimErr,indexErr,E,N,Z,occ,is
       const newPt={
         Point:pointCounter++, Northing:N, Easting:E, Elevation:Z||0,
         Type:"Shot", Description:window._twoFaceDesc||"2F",
-        // 4.7.26: HorizDist was the averaged slope distance in 3D, stored as a
-        // string, so unit conversion (typeof number) skipped it
-        TrueAz:toDMS(avgAz), ShotAz:avgAz,
-        // The average of both faces, prism and PPM already in it
-        ..._shotKeep({dist:is3D?avgSD:avgSD/_csf(),va:is3D?avgVA:null,ih,th,lat,vert,m:{mode:"SD",k:0,atm:1,csf:_csf()}},
-          {hd:is3D?(hd||0):avgSD,sd:avgSD},is3D?_shotDMS(avgVA):""),
+        TrueAz:toDMS(r.az), ShotAz:r.az,
+        // 4.8.46: turned from a backsight: keep the average angle right and what it was turned from
+        ...(bs?{InstReading:_shotDMS(r.az-bs.az),RawAz:toDMS(r.az),HzMode:"AR",BSAz:bs.az,...(bs.pt!=null?{BSPt:bs.pt}:{})}:{}),
+        ..._shotKeep(r,c,is3D?_shotDMS(r.va):""),
         From:occ.Point, Flag:""
       };
       points.push(newPt);
@@ -7745,18 +7749,21 @@ function _toDDMMSS(deg){
    along it), "shift" — it only moves with the point. The downstream points keep their
    shape (a rigid move about the corrected point); their stored azimuths turn with them.
    old = {E,N,Z} of root before the correction; deltaAz = change in its shot azimuth. */
-function _cascadeMove(root,old,deltaAz,mode){
+// byBS: point number → turn, for shots from root that have a turn of their own
+function _cascadeMove(root,old,deltaAz,mode,byBS){
   const chain=_getDownstreamChain(root.Point);
   const dZ=(root.Elevation||0)-(old.Z||0);
-  const turn=mode==="rotate"&&isFinite(deltaAz)&&Math.abs(deltaAz)>1e-12;
-  const r=(turn?deltaAz:0)*Math.PI/180, c=Math.cos(r), s=Math.sin(r);
-  if(turn) _turnRecords(root,deltaAz,true);   // its own shot was just corrected; its typed backsight still has to turn
+  const rot=mode==="rotate", amount=new Map();   // a later shot turns with the one it was shot from
+  if(rot&&deltaAz) _turnRecords(root,deltaAz,true);   // its own shot was just corrected; its typed backsight still has to turn
   chain.forEach(p=>{
     const rE=p.Easting-old.E, rN=p.Northing-old.N;
-    if(turn){
+    const deg=!rot?0:p.From!==root.Point?amount.get(p.From):byBS&&byBS.has(p.Point)?byBS.get(p.Point):deltaAz;
+    amount.set(p.Point,deg);
+    if(deg){
+      const r=deg*Math.PI/180, c=Math.cos(r), s=Math.sin(r);
       p.Easting =root.Easting +rE*c+rN*s;
       p.Northing=root.Northing-rE*s+rN*c;
-      _turnRecords(p,deltaAz);
+      _turnRecords(p,deg);
     } else {
       p.Easting=root.Easting+rE; p.Northing=root.Northing+rN;
     }
@@ -7834,8 +7841,11 @@ function _correctShot(p){
   const bs=o.ar&&p.BSPt!=null?points.find(q=>q.Point===p.BSPt):null;
   const bsNow=bs&&bs!==S&&dist2D(S,bs)>1e-6?azimuth(S,bs):o.ref;
   let again=false;
-  const kept=k=>f[k]===was[k], val=(k,old)=>kept(k)?old:parseFloat(f[k])||0;
-  const azKept=()=>kept("az")&&(!quad||f._azDec===was._azDec);
+  // 4.8.46: a reading counts as changed when its value is, not when 100 is typed again as 100.00
+  const wrap=a=>((a%360)+540)%360-180, sameDir=(a,b)=>Math.abs(wrap(a-b))<1e-9;
+  const kept=k=>f[k]===was[k]||(k==="va"?parseDMS(f.va)===parseDMS(was.va):(parseFloat(f[k])||0)===(parseFloat(was[k])||0));
+  const val=(k,old)=>kept(k)?old:parseFloat(f[k])||0;
+  const azKept=()=>quad?f._azDec===was._azDec||sameDir(f._azDec,parseQuadrant(was.az)):f.az===was.az||sameDir(parseDMS(f.az),parseDMS(was.az));
   // The readings on the screen. What was not touched keeps its full precision.
   const read=()=>({az:azKept()?(f._ref===o.ref?o.az:norm(f._ref+o.rd)):_hzFormAz(f,S),
     dist:val("dist",o.dist),va:is3D?(kept("va")?o.va:parseDMS(f.va)):null,
@@ -7857,7 +7867,7 @@ function _correctShot(p){
   const gap=home&&Number.isFinite(home.E+home.N)?[Math.hypot(home.E-p.Easting,home.N-p.Northing),is3D?home.Z-(p.Elevation||0):0]:[0,0];
   const off=gap[0]>0.01||Math.abs(gap[1])>0.01;
   const chain=_getDownstreamChain(p.Point);
-  const sg=v=>(v>=0?"+":"−")+Math.abs(v).toFixed(3);
+  const sg=v=>(v>-0.0005?"+":"−")+Math.abs(v).toFixed(3);   // no "−0.000"
   const shift=q=>"N "+sg(q.dN)+"  E "+sg(q.dE)+(is3D?"  Z "+sg(q.dZ):"");
   const edit={occ:S,is3D,fields:f,
     dir:()=>{
@@ -7879,7 +7889,23 @@ function _correctShot(p){
     const q=plan(), desc=f.desc!==was.desc;
     if(!q){ alert("Check the readings. Nothing changed."); return; }
     if(!q.xy&&!q.z&&!desc){ _notify("Nothing changed."); return; }
-    const dAz=(((leg(q.r,q.c)-leg(o,first))%360)+540)%360-180, moved=Math.hypot(q.dE,q.dN,q.dZ)>1e-9;
+    const moved=Math.hypot(q.dE,q.dN,q.dZ)>1e-9, legTurn=wrap(leg(q.r,q.c)-leg(o,first));
+    // 4.8.46: an angle right shot from here kept the direction of its backsight. The turn is that
+    // backsight's direction from the corrected point less the recorded one, so it is right also when
+    // this point had been moved by hand before it was set up on. Without a backsight on record: the
+    // change of this leg. Under 0.0002 at the backsight is the rounding of a CSV.
+    const here={Easting:q.E,Northing:q.N}, later=new Set(chain.map(c=>c.Point).concat(p.Point));
+    const byBS=new Map(), used=new Set();
+    if(q.xy) chain.forEach(c=>{
+      if(c.From!==p.Point||c.HzMode!=="AR"||!Number.isFinite(c.BSAz)||c.BSPt==null||later.has(c.BSPt)) return;
+      const b=points.find(x=>x.Point===c.BSPt), d=b?dist2D(here,b):0; if(!(d>1e-6)) return;
+      const t=wrap(azimuth(here,b)-c.BSAz), base=b===S?legTurn:0;
+      byBS.set(c.Point,Math.abs(wrap(t-base))*Math.PI/180*d<0.0002?base:t); used.add(b);
+    });
+    const along=chain.find(c=>byBS.has(c.Point)&&c.BSPt===S.Point)||chain.find(c=>byBS.has(c.Point));
+    const dAz=along?byBS.get(along.Point):legTurn;   // for shots from here with no backsight on record
+    const turnTxt=[...new Set(chain.filter(c=>c.From===p.Point).map(c=>{
+      const t=byBS.has(c.Point)?byBS.get(c.Point):dAz; return (t>=0?"+":"−")+toDMS(Math.abs(t)); }))].join(" / ");
     const apply=mode=>{
       _takeSnapshot("Correct Shot #"+p.Point);
       const old={E:p.Easting,N:p.Northing,Z:p.Elevation};
@@ -7892,24 +7918,24 @@ function _correctShot(p){
         p.Easting=q.E; p.Northing=q.N; p.Elevation=q.Z;
       }
       p.Description=f.desc;
-      if(mode) _cascadeMove(p,old,dAz,mode);
+      if(mode) _cascadeMove(p,old,dAz,mode,byBS);
       _recomputeAreaLabels();
       if(saveData()===false) return;
       plotPoints();
       showResult("✓ Shot Corrected",[
         {lbl:"Pt #"+p.Point+":",val:"N "+q.N.toFixed(3)+"  E "+q.E.toFixed(3)+(is3D?"  Z "+q.Z.toFixed(3):"")},
         {lbl:"Moved:",val:shift(q)+" "+units},
-        ...(chain.length&&moved?[{lbl:"Later points:",val:mode==="rotate"?chain.length+" turned "+(dAz>=0?"+":"−")+toDMS(Math.abs(dAz))+" and moved with it":mode?chain.length+" moved with it":"left in place"}]:[]),
+        ...(chain.length&&moved?[{lbl:"Later points:",val:mode==="rotate"?chain.length+" turned "+turnTxt+" and moved with it":mode?chain.length+" moved with it":"left in place"}]:[]),
       ]);
     };
     if(!chain.length||!moved) return apply(null);
-    const turn=Math.abs(dAz)>1e-9;
+    const turn=[dAz,...byBS.values()].some(t=>Math.abs(t)>1e-9), far=[...used].some(b=>b!==S);
     showResult("Correct Shot #"+p.Point,[
       {lbl:"Moves:",val:shift(q)+" "+units},
-      ...(turn?[{lbl:"Direction changes:",val:(dAz>=0?"+":"−")+toDMS(Math.abs(dAz))}]:[]),
+      ...(turn?[{lbl:"Direction changes:",val:turnTxt}]:[]),
       {lbl:"Later points:",val:chain.length+" shot from this point or beyond"},
     ],[
-      ...(turn?[{txt:"Rotate & shift chain (backsighted along this leg)",cls:"ok",fn:()=>apply("rotate")}]:[]),
+      ...(turn?[{txt:"Rotate & shift chain ("+(far?"from the backsights on record":"backsighted along this leg")+")",cls:"ok",fn:()=>apply("rotate")}]:[]),
       {txt:turn?"Shift chain only":"Move them with it",cls:turn?"blue":"ok",fn:()=>apply("shift")},
       {txt:"This Point Only",cls:"",fn:()=>apply(null)},
     ]);

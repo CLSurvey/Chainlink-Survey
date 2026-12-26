@@ -181,7 +181,7 @@ R('surveyMode="2D"');
 console.log('\n=== TWO-FACE ===');
 reset(); R('currentPoint.bsPt=3');
 let f=R('JSON.parse(JSON.stringify(_twoFaceParse({_ar:true,az:"45.0000",dist:"100"},false,currentPoint)))');
-T('face 1: 45 right of east -> az 135, angle kept',f&&nearAz(f.az,135)&&near(f.ar,45)&&near(f.hd,100));
+T('face 1: 45 right of east -> az 135, angle kept',f&&nearAz(f.az,135)&&near(f.ar,45)&&near(f.dist,100));
 let f2=R('JSON.parse(JSON.stringify(_twoFaceParse({_ar:true,az:"225.0010",dist:"100"},false,currentPoint)))');
 T('face 2: 225°00\'10" right -> az 315.0028',f2&&nearAz(f2.az,315.0027778,1e-6));
 T('faces average to 135°00\'05"',nearAz(R(`_circMean(${f.az},_f2AzCorr(${f.az},${f2.az}))`),135.0013889,1e-6));

@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.45 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.46 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -754,12 +754,12 @@ console.log('— 4.8.36: vertical HD, ΔZ preview, Check Shot prism, repeated co
       classList:{add(){},remove(){},toggle(){},contains(){return false}},
       get innerHTML(){return this._h}, set innerHTML(v){this._h=String(v);this.children=[];this._q={};},
       appendChild(x){this.children.push(x);return x}, setAttribute(){}, getAttribute(){return null}, addEventListener(){}, focus(){}, remove(){},
-      querySelector(s){this._q=this._q||{};return s==="h2"||s===".sf-dz"||s===".sf-val.active"?(this._q[s]=this._q[s]||mk()):null}, querySelectorAll(){return []}});
+      querySelector(s){this._q=this._q||{};return s==="h2"||s===".sf-dz"||s===".sf-val.active"||s==="#calcDisp"?(this._q[s]=this._q[s]||mk()):null}, querySelectorAll(){return []}});
     const d0=document;
     document=new Proxy({},{get:(t,k)=>k==="createElement"?mk:d0[k],set:()=>true});
     window.__all=n=>[n].concat(...(n.children||[]).concat(n._q&&n._q.h2||[]).map(window.__all));
     window.__tap=re=>{const b=window.__all(window.__m).find(x=>x.onclick&&re.test(x.textContent));if(!b)throw new Error("no button "+re);b.onclick();};
-    openModal=b=>{const m=mk();window.__m=m;b(m,()=>{});};
+    openModal=b=>{const m=mk();window.__m=m;b(m,()=>{});};window.__pad=calculatorInput;
     closeAllModals=()=>{}; plotPoints=()=>{}; updateStatus=()=>{}; zoomToPoints=()=>{}; takeShot=()=>{}; confirmDialog=(m,cb)=>cb(true);
     return 1;})()`);
   // One job per case: station #1 at E/N 10000, Z 100. answers: prompt label → typed value; anything else takes the default.
@@ -788,7 +788,7 @@ console.log('— 4.8.36: vertical HD, ΔZ preview, Check Shot prism, repeated co
     t('… and in a two-face shot', r.tf===null, r);
   }
   r=VERT({},{va:'0.0000'});
-  t('slope distance straight up is still a good shot', r.c===null&&same(r.p,[10000,10000,200])&&r.tf&&near(r.tf.sd,100,1e-12), r);
+  t('slope distance straight up is still a good shot', r.c===null&&same(r.p,[10000,10000,200])&&r.tf&&near(r.tf.dist,100,1e-12), r);
   r=VERT({dist:'HD'},{va:'2.0000'});
   t('HD on a steep sight still stores its HD', r.c===null&&r.p&&near(r.p[1],10100,1e-9)&&near(r.p[2],100+100/Math.tan(2*Math.PI/180),1e-7), r);
 
@@ -1014,6 +1014,54 @@ console.log('— 4.8.36: vertical HD, ΔZ preview, Check Shot prism, repeated co
   t('the Last Shots box shows the corrected shot',/IP FND 150\.00/.test(u.out),u);
   u=J(a,`(function(){${JOB()}${SHOOT({})}const names=()=>window.__all(window.__m).map(x=>x.textContent).filter(Boolean).join('|');_pointDetail(points[2]);const d=names();_editPointMenu(points[2]);const e=names();_pointDetail(points[1]);return JSON.stringify([d,e,names()]);})()`);
   t('one entry, same name in both places, none on a point that was not shot',Array.isArray(u)&&/Correct This Shot/.test(u[0])&&/Correct This Shot/.test(u[1])&&!/Correct/.test(u[2])&&!/Re-enter/.test(u.join()),u);
+
+  console.log('— 4.8.46: two-face readings kept, moved setups, the same value typed again, one decimal point —');
+  for(const [name,job,set] of [['distance 100 as 100.00',{},{dist:'100.00'}],['azimuth 0.0000 as 0',{},{az:'0'}],['azimuth 0 as 360',{},{az:'360.0000'}],['VA 90.0000 as 90',{},{va:'90'}],
+    ['offset 0 as 0.0',{},{offLat:'0.0',offVert:'0.00'}],['rod 5 as 5.000, HI 5 as 5.0',{},{th:'5.000',ih:'5.0'}],['angle right 0.0000 as -0.0000',{hz:'ar'},{az:'-0.0000'}]]){
+    u=fix(job,{},`p.Easting+=5;p.Elevation+=1;const b=all(),m=FIX(${JSON.stringify(set)}).move;return [b===all(),m];`);
+    t('adjusted point, '+name+': nothing moves',u.out&&u.out[0]===true&&/Change a reading/.test(u.out[1]),u);
+  }
+  u=fix({},{az:'45.0000'},`bearingMode='quad';p.Easting+=5;const b=all();FIX({_azDec:parseQuadrant('N45.0000E'),az:'N45.0000E'});const s=b===all();FIX({_azDec:parseQuadrant('S45.0000E'),az:'S45.0000E'});bearingMode='az';return [s,...xyz(p)];`);
+  t('adjusted point, the same bearing entered again: nothing moves; another bearing does',u.out&&u.out[0]===true&&same(u.out.slice(1),[10000+100*Math.SQRT1_2,10000-100*Math.SQRT1_2,100],1e-8),u);
+  u=fix({},{},`p.Easting+=5;const b=all();const r=FIX({dist:''});return [b===all(),r.move];`);
+  t('a cleared distance is not the same value',u.out&&u.out[0]===true&&!/Change a reading/.test(u.out[1]),u);
+  // two faces: what was read is kept
+  const TWO=(f1,f2,d3=true)=>`(function(){const o=currentPoint,A=x=>hzMode==="ar"?{...x,_ar:true}:x;_twoFaceReduce(o,${d3},_twoFaceParse(A(${F(f1)}),${d3},o),_twoFaceParse(A(${F(f2)}),${d3},o));tap(/^Store/);})();const q=points[points.length-1];`;
+  const f1={az:'90.0000',va:'60.0000',dist:'100.00',...off}, f2={az:'270.0010',va:'300.0010',dist:'100.02',...off};
+  for(const [name,job,d3] of [['SD',{},true],['HD',{dist:'HD'},true],['2D',{mode:'2D'},false]]) for(const hz of ['az','ar']){
+    const j={prism:-0.1,ppm:20,csf:0.9998,hz,...job};
+    u=fix(j,{pt:'9'},`${TWO(f1,f2,d3)}const seen=FIX({},q).move;return [q.MeasDist,q.ShotInput,q.PrismK,r6((q.AtmF-1)*1e6),q.HzMode||'',q.BSPt||0,q.InstReading||'',seen,xyz(q)];`);
+    t('two-face '+name+(hz==='ar'?' angle right':'')+': the average reading, prism, PPM'+(hz==='ar'?', angle and backsight':'')+' are kept',u.out&&near(u.out[0],100.01,1e-9)&&u.out[1]===(name==='SD'?'SD':'HD')&&u.out[2]===-0.1&&u.out[3]===20&&u.out[4]===(hz==='ar'?'AR':'')&&u.out[5]===(hz==='ar'?50:0)&&(hz==='az'||near(parseFloat(u.out[6]),90.0005,1e-9))&&!/Off its/.test(u.out[7]),u);
+    const g1=fix(j,{pt:'9'},`${TWO({...f1,dist:'80'},{...f2,dist:'80'},d3)}FIX({dist:'100.01'},q);return xyz(q);`);
+    t('… distance corrected: the same point as read right on both faces',u.out&&same(g1.out,u.out[8],1e-8),{g1,u});
+  }
+  u=fix({hz:'ar'},{pt:'9'},`${TWO(f1,f2)}points[1].Easting+=20;FIX({again:1},q);const x=xyz(q);${TWO(f1,f2).replace('const q=','const n=')}return [x,xyz(n)];`);
+  t('two-face angle right, backsight point corrected: Recompute gives the point as shot today',u.out&&same(u.out[0],u.out[1],1e-9)&&Math.abs(u.out[0][1]-10003)>5,u);
+  u=fix({prism:-0.1},{pt:'9'},`const o=currentPoint,a1=_twoFaceParse(${F(f1)},true,o);distMode='HD';prismConstant=0;const a2=_twoFaceParse(${F({...f2,va:'300.0000',dist:'86.602540'})},true,o);_twoFaceReduce(o,true,a1,a2);tap(/^Store/);const q=points[points.length-1];return [q.MeasDist,q.ShotInput,q.PrismK===undefined,/Off its/.test(FIX({},q).move)];`);
+  t('two faces under different settings: each corrected first, the average kept as a slope distance',u.out&&near(u.out[0],(99.9+86.60254/Math.sin(Math.PI/3))/2,1e-7)&&u.out[1]==='SD'&&u.out[2]===true&&u.out[3]===false,u);
+  u=fix({hz:'ar',prism:-0.1,dist:'HD'},{pt:'9'},`${TWO(f1,f2)}const k=z=>JSON.stringify([z.MeasDist,z.ShotInput,z.PrismK,z.HzMode,z.BSPt,z.InstReading].map(String)),b=k(q),csv=_buildCSV();_parseCSV(csv,'t.csv');const z=points.find(z=>z.Point===q.Point);return [b===k(z),/Off its/.test(FIX({},z).move)];`);
+  t('two-face angle right through CSV: readings and backsight come back',u.out&&u.out[0]===true&&u.out[1]===false,u);
+  // a setup moved by hand before it was occupied
+  const from=(hand,bs,then,az='180.0000',dist='200')=>fix({hz:'ar',csf:0.9999},{az,dist},`p.Easting+=${hand};currentPoint=p;p.ih=5;p.bsPt=${bs};${SHOOT({pt:'3',az:'90.0000',dist:'150'})}const c=points.find(q=>q.Point===3);currentPoint=c;c.ih=5;c.bsPt=2;${SHOOT({pt:'4',az:'200.0000',dist:'60'})}
+    ${then}return points.slice(2).flatMap(q=>[...xyz(q),q.ShotAz,q.BSAz]);`);
+  for(const bs of [1,50]){
+    w=from(0,bs,'');
+    g=from(10,bs,`FIX({again:1});window.__txt=last().b.map(b=>b.txt).join('|');tap(/^Rotate/);`);
+    t('setup moved 10 ft before it was occupied, backsight #'+bs+': Recompute and rotate puts the whole chain right',same(g.out,w.out,1e-7),{g,w});
+  }
+  t('… and the choice names what it turns by',/from the backsights on record/.test(a.run('window.__txt')),a.run('window.__txt'));
+  w=from(0,50,'','90.0000','210');g=from(0,50,`FIX({dist:'210'});tap(/^Rotate/);`,'90.0000');
+  t('distance to a setup corrected, backsight off the leg: the chain turns with that backsight',Array.isArray(w.out)&&same(g.out,w.out,1e-7),{g,w});
+  u=fix({hz:'ar'},{az:'180.0000',dist:'200'},`currentPoint=p;p.ih=5;p.bsPt=1;${SHOOT({pt:'3',az:'90.0000',dist:'150'})}p.Easting+=10;FIX({th:'6'});return last().b.map(b=>b.txt).join('|');`);
+  t('setup moved after its chain was shot, rod corrected: no rotation offered',u.out==='Move them with it|This Point Only',u);
+  // a decimal point pressed twice
+  const press=`const key=k=>{const b=window.__all(window.__m).filter(x=>x.onclick&&x.textContent===k).pop();if(!b)throw new Error('no key '+k);b.onclick();};`;
+  u=J(a,`(function(){${JOB()}${press}let got=null;window.__pad('HI','',v=>{got=v});[...'5..2.5'].forEach(key);key('OK');return JSON.stringify(got);})()`);
+  t('number keypad: 5..2.5 is 5.25, not 5',u==='5.25',u);
+  u=J(a,`(function(){${JOB()}${press}let got=null;_shotForm('','none',f=>{got=[f.az,f.dist]});[...'45..3.0'].forEach(key);window.__tap(/STORE|NEXT/);[...'100..25'].forEach(key);window.__tap(/STORE|NEXT/);window.__tap(/STORE/);return JSON.stringify(got);})()`);
+  t('shot keypad: 45..30 and 100..25 lose the second point, not the digits after it',Array.isArray(u)&&u[0]==='45.30'&&u[1]==='100.25',u);
+  u=J(a,`(function(){${JOB()}${press}bearingMode='quad';let got=null;_shotForm('','none',f=>{got=[f._azDec]});[...'45..30'].forEach(key);window.__tap(/STORE|NEXT/);[...'100'].forEach(key);window.__tap(/STORE|NEXT/);window.__tap(/STORE/);bearingMode='az';return JSON.stringify(got);})()`);
+  t('bearing keypad: the same',Array.isArray(u)&&near(u[0],45.5,1e-9),u);
   t('the old prompts and questions are gone',!/Re-enter Raw Reading \(recompute|Is Off Its Readings|Job was rotated|Apply old scale|HD and SD Disagree/.test(html));
 
   // Last: this one replaces openModal
