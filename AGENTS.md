@@ -2,6 +2,6 @@
 
 Read `HANDOFF.md` before doing anything in this repo. It has the project's current state, open work, decisions waiting on the owner, the working rules and the log of recent changes.
 
-Before you finish, add your entry to the `HANDOFF.md` log and update "Current state". Put the update in the same branch or commit as your work.
+Before you finish, add your entry to the `HANDOFF.md` log and update "Current state". Push it together with your work.
 
-Never push to `main` without the owner's (Michael's) explicit approval. Work on a branch; the other AI reviews it before it is merged.
+Bug fixes go straight to `main` once every required test passes: the owner (Michael) has approved that, see rule 0 in `HANDOFF.md`. No version branches. New features, removals and design changes need his explicit yes first. Never force push.

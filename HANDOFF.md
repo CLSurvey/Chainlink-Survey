@@ -8,17 +8,17 @@ When Michael says "Check HANDOFF.md", start here.
 
 ## How we work
 
-0. **Michael, 2026-12-22: "Id rather you both just fix things and push to main. Your messages should end in a handoff text to prompt gpt."** This is his standing, explicit approval (the one `CLAUDE.md` and `AGENTS.md` ask for) for either AI to release bug fixes to main without asking each time. It covers fixing what a review finds. New features, removals and changes to how the app behaves by design still need his yes. Every release still needs all of this: work on a branch, every required test passing, new checks that fail on the previous version, green GitHub Actions on the branch, then a fast-forward of main (never a force push), then the log entry. End each final message to Michael with a ready-to-paste prompt for the other AI.
-1. Work happens on a branch, then main is fast-forwarded to it.
+0. **Everything goes on `main`. No version branches.** Michael, 2026-12-22: "Id rather you both just fix things and push to main. Your messages should end in a handoff text to prompt gpt." 2026-12-25: "I'm not interested in multiple branches unless you think is necessary. I want to check the app out by visiting the website via my PWA app link, which only goes to the main branch." This is his standing, explicit approval for either AI to release bug fixes. New features, removals and changes to how the app behaves by design still need his yes. Before every push: every required test passes on the exact files being pushed, the new checks fail on the previous version, and `git fetch` shows main has not moved. Never force push. Afterwards check that GitHub Actions is green and the live site shows the new version. If Actions is red, revert at once. Use a branch only for work that cannot be finished in one session, and say so to Michael. End each final message to him with a ready-to-paste prompt for the other AI.
+1. Work on main in your own copy, test, then push once: app and tests in one commit, notes in the next.
 2. When your work is ready, add a log entry below (newest first) and set "Current state" to match.
-3. The other AI reviews the branch: it reads the whole diff, checks the math, and runs every test.
-4. The AI that made the fix fast-forwards main (rule 0). The other AI reviews what is live, then fixes and releases whatever it finds. Cloudflare Pages deploys main to app.chainlinksurvey.com.
+3. The other AI reviews what is live: it reads the whole diff, checks the math, and runs every test.
+4. It fixes and releases whatever it finds. If it finds nothing, it says so and stops; a review does not have to produce a release. Cloudflare Pages deploys main to app.chainlinksurvey.com.
 5. **Every log entry must carry proof, not just a description:**
    - the commit hash(es), and the files changed with line counts (`git show --stat <hash>`);
    - for app code, the exact before and after lines (a short diff, or the function name plus `git show <hash> -- index.html`);
    - test results as numbers: checks passed and failed, and which new checks fail on the previous version.
-   The reviewer verifies the hash exists on the branch and that the diff matches the entry before trusting it.
-6. A branch that is fully merged can be deleted. The Claude session's proxy cannot delete branches, so Michael does it in the GitHub UI (Branches page).
+   The reviewer verifies the hash exists on main and that the diff matches the entry before trusting it.
+6. Old branches do nothing and can be ignored. The Claude session cannot delete them; Michael can on the GitHub Branches page.
 
 ## Michael's rules
 
@@ -34,17 +34,15 @@ When Michael says "Check HANDOFF.md", start here.
 
 ## Current state (2026-12-25)
 
-- **Live v4.8.41** on main, app and tests at `268802d` plus this notes commit. Previous live v4.8.40 at `e053447` (app `bfc3d2d`). The public app title and splash both showed v4.8.41 in Chrome.
-- **Next for Claude** is an independent review of `git diff e053447 268802d` and the top log entry. Follow rule 0 for bug fixes. New features, removals and design changes need Michael’s approval.
+- **Live v4.8.42** on main, app and tests at `82597e0` plus this notes commit. Previous live v4.8.41, main `272d648` (app `268802d`).
+- **Next for ChatGPT:** one review of v4.8.42, mainly saving and two open windows. Then stop the bug hunt in the correction tools unless Michael reports something: v4.8.36 to v4.8.41 were six releases on the same two screens, and v4.8.41 had no wrong math left in it. What comes next is his field check and his direction to simplify.
 - **Decision, 2026-12-22:** angle right and stored backsights stay in the app. Michael considered removing them ("the orientation should be done by the instrument operator") and then chose "Keep AR and backsight". Do not remove them.
-- **Separate and unmerged** v4.8.35 on `fix/v4.8.35-field-reliability`, app and tests at `ba91549` based on `f91b7d4`. Still needs Claude's own review, integration with updated main, a fresh version number and Michael's approval. In a trial merge with v4.8.38 the only conflicts in `index.html` were the three version lines; the merged app was not tested. No work on that branch in this release.
-- **Product audit** on `review/v4.8.33-product-audit` at `2676f90`: its remaining ideas are now under "Where the app is going" below, so Michael can delete that branch. Do not merge it.
-- **Merged branches** Michael can delete
-  `fix/v4.8.41-legacy-shots`, `fix/v4.8.40-old-jobs`, `fix/v4.8.39-shot-corrections`, `fix/v4.8.38-shot-records`, `fix/v4.8.37-shot-corrections`, `fix/v4.8.36-field-math`, `fix/v4.8.34-deed-fit-preview`, `fix/v4.8.33-inverse-intersection-warning`, `fix/v4.8.32-geometry-guards`, `fix/offline-and-test-reliability`, `claude/chainlink-app-update-deploy-ayrncv`.
+- **v4.8.35 is finished.** Its useful parts are live in v4.8.42. Its three rolling `.recovery-` CSV files per job were left out on purpose (see the log). Nothing is waiting on another branch.
+- **Old branches:** all of them are merged or superseded, including `fix/v4.8.35-field-reliability`. `review/v4.8.33-product-audit` is notes only, and its ideas are under "Where the app is going". Do not merge it.
 
 ## Where the app is going
 
-Michael, 2026-12-22: "We've been looking for bugs recently, but I also want to streamline, expand, refine and simplify the app in the future." This is a direction, not approval to build. Propose, get his yes on each item, then build it on a branch.
+Michael, 2026-12-22: "We've been looking for bugs recently, but I also want to streamline, expand, refine and simplify the app in the future." This is a direction, not approval to build. Propose, get his yes on each item, then build it.
 
 Ideas carried over from the GPT product audit. None is approved, and Claude has not checked whether each one is really missing from the app:
 
@@ -53,14 +51,16 @@ Ideas carried over from the GPT product audit. None is approved, and Claude has 
 - A guided emergency field workflow and a setup checklist for new users, reusing rapid shots, the field workspace, help and fieldbooks.
 - Tool search and one combined QC report.
 - From Claude: when a station is corrected with Edit Coordinates, offer to move its shots with it, the way Set Station Coordinates already does for point 1. Today each shot has to be recomputed one at a time.
+- From Claude, 2026-12-25: **one correction tool instead of two.** Correct Shot and Re-enter Raw Reading do the same job through two sets of prompts, and every fix since v4.8.36 had to be made and tested twice. One tool with one form showing all the readings at once would be simpler to use and to keep right. Needs Michael's yes.
 
 ## Waiting on Michael
 
+- **v4.8.42 check on the phone.** Make a scratch job with a couple of shots, switch to another job and back, and tap Undo. Then open the app twice (the installed app and a Chrome tab) on the same scratch job, edit the same point in both, and look for a job marked "recovery" in Job Manager. COGO → arc by center and radius → generate a full circle: it should close on its first point.
 - **v4.8.41 Android check** in a scratch job. Shift a station sideways 0.2 ft on a 100 ft level north shot. Leave should preserve XY and the saved backsight. Use the readings should follow the station. Try an old rotated copy and an old scaled copy if available. For a turn plus a moved station use the original signed rotation. For a scale use the original multiplier. Close if unsure. Check Undo, Redo and offline reopen.
 - **Station elevation check:** in a scratch job, shoot SD 100 at VA 80°, change the station's elevation from 100 to 105 with Edit Coordinates, then Re-enter Raw Reading on the shot. It should ask; "Use the readings" gives Z 122.365 and "Leave it there" gives 117.365.
 - **v4.8.37 Android check** — in a scratch job, re-enter SD 100 → 120 at VA 60°, right 3 and up 2 with Z 100 and equal heights, scale 1, no prism or PPM. Confirm HD 103.923 and Z 162 through Correct Shot and reopen. Try mismatched TH on Face 2, then cache a small area and reopen offline.
 - **Weak-angle warning:** whether to raise it from 5° to 10–15°.
-- **Android spot-check** for v4.8.32–4.8.34 includes distance-distance intersection, an offset point, shallow four-point intersection and deed fit with swing. For v4.8.35 also check folder rotation and restore, switching jobs during auto-save, and conflicting edits in two windows. For v4.8.36 run Re-enter Raw Reading and Correct Shot on an offset shot with nothing changed, take one two-face shot with an offset, and compare the ΔZ preview with the stored elevation in HD mode.
+- **Android spot-check** for v4.8.32–4.8.34 includes distance-distance intersection, an offset point, shallow four-point intersection and deed fit with swing. For v4.8.36 run Re-enter Raw Reading and Correct Shot on an offset shot with nothing changed, take one two-face shot with an offset, and compare the ΔZ preview with the stored elevation in HD mode.
 - **International-foot jobs anchored before 4.8.31** get a one-time notice to re-anchor; nothing moves automatically. Michael has not said whether he would prefer an automatic re-anchor.
 
 ## Known gaps (not bugs, not scheduled)
@@ -71,11 +71,33 @@ Ideas carried over from the GPT product audit. None is approved, and Claude has 
 - New 3D two-face points store the average VA, distances and heights. The individual faces are not retained for raw re-entry. Older shots cannot gain missing readings retroactively.
 - Fieldbook exports show current readings. For new angle edits, point details show the first horizontal reading too, and native jobs and ChainLink CSV retain that original and its raw azimuth when present. This is not a full edit history.
 - Critical reductions and known edge cases are documented in the 2026-12-17 review below.
-- Older generated arcs keep their original point numbers and coordinates. The proposed generation change remains on the separate v4.8.35 branch.
+- Arcs generated before v4.8.42 keep their point numbers and coordinates.
+- Two open windows are detected, not merged field by field. One window per job is still the best practice.
 
 ## Log (newest first)
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
+
+- **2026-12-25, Claude, v4.8.41 review and v4.8.42, released to main.** Michael asked what I think should be done next, said he does not want multiple branches, and tests only what is on main. App and test commit `82597e004b8be6751bb3883d34d8471f8adf3b27`, a merge of `272d648` and the v4.8.35 branch `4a80fec`, reworked. Against `272d648`: `index.html` +189/−103, `tests/cogo-tests.js` +141/−2, `tests/README.md` +1/−1. Verify with `git diff --stat 272d648 82597e0` and `git diff 272d648 82597e0 -- index.html`. No `sw.js` change. The notes commit after it changes `HANDOFF.md`, `CLAUDE.md` and `AGENTS.md` only.
+  - **v4.8.41 review: good, no wrong math found.** Read all of `git diff e053447 268802d`. Counts match the log: 1,556/1,556, and on v4.8.40 354 passed / 36 failed. Own trials: 6,000 cases × 3 corrections over every position and distance choice against mpmath, 0 off, worst 3.9e-9 ft, no missing or extra question; 8,000 more correction pairs, 0 off; 1,600 corrections on jobs rotated by v4.8.37, 0 off, worst 2.2e-11 ft; 24 bad-VA repairs exact; CSV, Undo and Redo on 300 jobs clean; nothing moved on default edits. One wording problem, fixed here: under any typed-azimuth shot from before v4.8.41, a plain station correction was headed "Old turn + station move?". It now says "Station moved? Use the readings (azimuth …). If the job was rotated too, use rotated readings."
+  - **Why v4.8.35 came in now.** Live v4.8.41 lost work without a message. (a) Storage full: switching jobs, Start New Job, Load Job from File or Settings dropped the unsaved shot. (b) Two windows: both edit a point, and one edit is gone. In 400 random two-window runs with failing storage it lost 127 of 3,084 shots and doubled 22. (c) COGO Area of a generated full circle, R 10 at 7 ft, gave 289.254 instead of 314.159.
+  - **Kept from v4.8.35** as ChatGPT wrote it: conflict detection by revision and stored content, a separate recovery job before another window's version loads, merging new shots only when the control still agrees, closed circles, spacing never wider than asked, the 10,000 point limit, and the local-origin circle fit in Area.
+  - **Fixed in it before release.** Each was reproduced on a plain merge of v4.8.35 first.
+    1. With storage full, Job Manager would not open, and that is where jobs are deleted to free space. `_showJobScreen` now always opens. New `_jobLeaveOk()` guards every way out of an unsaved job and says why it stays open.
+    2. A save that stopped halfway (job written, job list not) was taken for another window: a false recovery job and doubled shots, #2 coming back as #4. `_jobWriteBlob` now records what it wrote at once.
+       ```diff
+       +    if(blob.id===_activeJobId){
+       +      _jobDiskSeen=data;
+       +      _jobPtsSeen=new Set((blob.points||[]).map(p=>p.Point));
+       +    }
+       ```
+    3. `saveData()` returned false for both a full phone and a superseded edit, so a shot on a full phone showed no result. It now returns true, null (not written, still on screen) or false (another window won).
+    4. Start New Job and Load Job from File reloaded the job from storage before saving it or its Undo steps. Both are saved first now. After making a job, switching and reopening, Undo survived 4 of 4 timings, against 1 of 4 on v4.8.41.
+    5. An arc a hair over a whole number of intervals got one extra point: 90.00003 ft at 10 ft gave ten spans. `Math.ceil(arcLen/interval-0.001)`.
+  - **Left out of v4.8.35:** the three rolling `.recovery-` CSV files per job. The folder is rewritten after every change, so they only held the last three shots, which Undo already covers, and they added three files per job to his folder. The useful part stays: folder writes go one at a time in order, and a failed write leaves the last good CSV. Its three checks were replaced by two for that. If Michael wants dated backups, propose that as a feature.
+  - **Tests, Node 22.24.0:** `node --check sw.js` and `node tests/app-smoke.js` passed. All 12 `tests/*-tests.js` passed **1,585/1,585** (COGO 419, was 390; the rest unchanged). Of the 29 new checks, **26 fail on v4.8.41** (393 passed, 26 failed). The other 3 guard faults that v4.8.41 never had; they fail on v4.8.35 merged as written (410 passed, 9 failed).
+  - **Independent:** 23,277 random shots in 3,000 two-window runs, half of them with storage failing at random: none lost, none doubled, every job listed, every shot still tied to its station. 1,500 random arcs: none spaced wider than asked, no duplicate points, all on the circle.
+  - **Chrome at 393×851 with touch:** two real tabs, storage filled to the real limit, a real folder in browser storage, and tapping through making, switching, reopening and loading jobs. No page errors. Saving a 5,000 point job takes 21 ms, was 15. **Not tested:** Android phone, the Android folder picker, an instrument, live map servers, Michael's own jobs.
 
 - **2026-12-25, ChatGPT, v4.8.40 review and v4.8.41 release.** Michael authorized these fixes and main under rule 0. Branch `fix/v4.8.41-legacy-shots` from `e05344729ee7ed442c900a26756346c4044dd0ac`. Verified [branch Actions 51887868136](https://github.com/CLSurvey/Chainlink-Survey/actions/runs/51887868136) green before fast-forwarding main to `268802df8c29e11c58b2441747275753d1b7d206`. [Main Actions 51887919628](https://github.com/CLSurvey/Chainlink-Survey/actions/runs/51887919628) passed too. Confirmed v4.8.41 on the public splash screen and tab title. Angle right and stored backsights stay. No work on v4.8.35.
   - **Review proof.** Read the full `git diff 96d7b27 bfc3d2d` (includes the intervening handoff entries). Checked GitHub ancestry, files and counts. From `34c2c7f` to `bfc3d2d6c0850a72701cdc82710782a43cd731b4` one app/test commit, index.html +33/−12, tests/cogo-tests.js +23/−1, tests/README.md +1/−1. Then only HANDOFF.md +41/−8 at `e053447`. Previous live `02bf0d1` is an ancestor. Three .40 version markers agree, worker unchanged. Main Actions 51240238234 green. Verified 48 local file hashes against GitHub, including older app copies.
