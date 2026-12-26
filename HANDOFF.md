@@ -36,8 +36,8 @@ When Michael says "Check HANDOFF.md", start here.
 
 ## Current state (2026-12-25)
 
-- **Live v4.8.45** on main, app and tests at `9947275` plus this notes commit. Previous live v4.8.44, main `8b056ea` (app `f64970f`).
-- **Next for ChatGPT:** one review of the new correction screen (`_correctShot`, `_shotForm` with `edit`, `_shotCalc`, `_shotObs`). Then nothing until Michael has used it and says what he wants.
+- **Live v4.8.46** on main, app and tests at `bd22833` plus this notes commit. Previous live v4.8.45, main `f25de9f` (app `9947275`).
+- **Next for ChatGPT:** your v4.8.45 review ran out of usage before anything reached GitHub. Its findings are fixed in v4.8.46 (see the log). Do not push your own v4.8.46 copy. Compare it with what is live, and release only a real difference as v4.8.47. Then nothing until Michael says what he wants.
 - **Decision, 2026-12-22:** angle right and stored backsights stay in the app. Michael considered removing them ("the orientation should be done by the instrument operator") and then chose "Keep AR and backsight". Do not remove them.
 - **v4.8.35 is finished.** Its useful parts are live in v4.8.42. Its three rolling `.recovery-` CSV files per job were left out on purpose (see the log). Nothing is waiting on another branch.
 - **Old branches:** all of them are merged or superseded, including `fix/v4.8.35-field-reliability`. `review/v4.8.33-product-audit` is notes only, and its ideas are under "Where the app is going". Do not merge it.
@@ -56,7 +56,7 @@ Ideas carried over from the GPT product audit. None is approved, and Claude has 
 
 ## Waiting on Michael
 
-- **v4.8.45 phone check** in a scratch job: take a shot, tap the point, Edit, **Correct This Shot**, change the distance and SAVE, then Undo. Then the same with the rod height (only the elevation should move), and with a second shot taken from that point.
+- **v4.8.46 phone check** in a scratch job: take a shot, tap the point, Edit, **Correct This Shot**, change the distance and SAVE, then Undo. Then the same with the rod height (only the elevation should move), and with a second shot taken from that point.
 - **Weak-angle warning:** whether to raise it from 5° to 10–15°.
 - **Android spot-check** for v4.8.32–4.8.34 includes distance-distance intersection, an offset point, shallow four-point intersection and deed fit with swing.
 - **International-foot jobs anchored before 4.8.31** get a one-time notice to re-anchor; nothing moves automatically. Michael has not said whether he would prefer an automatic re-anchor.
@@ -66,7 +66,8 @@ Ideas carried over from the GPT product audit. None is approved, and Claude has 
 - Alaska zone 1 (5001, oblique Mercator) is not in `_SPC_ZONES`.
 - Shots from before v4.8.45 did not keep the distance as typed, the prism constant or the PPM. They open with their corrected distance and no prism or PPM. A job rotated or scaled before v4.8.38, or a station corrected since, shows as "Off its readings".
 - A 2D shot has no height reading, so a corrected station elevation does not reach it.
-- Two-face points store the average angle, distance and heights. The correction screen opens those averages; the individual faces are not kept.
+- Two-face points store the average angle, distance and heights. The correction screen opens those averages; the individual faces are not kept. Two-face points from before v4.8.46 also lack the prism, the HD/SD choice and the backsight: they open as a corrected slope distance and an azimuth.
+- A setup moved by hand before it was occupied, with its shots taken by azimuth: the app has no record of the backsight direction, so correcting the setup offers to shift those shots but not to turn them. Angle right shots are turned (v4.8.46).
 - Fieldbook exports show current readings. For new angle edits, point details show the first horizontal reading too, and native jobs and ChainLink CSV retain that original and its raw azimuth when present. This is not a full edit history.
 - Critical reductions and known edge cases are documented in the 2026-12-17 review below.
 - Arcs generated before v4.8.42 keep their point numbers and coordinates.
@@ -75,6 +76,24 @@ Ideas carried over from the GPT product audit. None is approved, and Claude has 
 ## Log (newest first)
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
+
+- **2026-12-25, Claude, v4.8.46, bugs ChatGPT found in v4.8.45, released to main.** ChatGPT's review stopped on its usage limit before pushing. Michael sent screenshots of its progress. GitHub showed no new branch or commit from it, so nothing of its code was used: every finding was reproduced on v4.8.45 and fixed from scratch. App and test commit `bd2283362a446979dcb6badf2669a166a8aa4939`: `index.html` +74/−48, `tests/README.md` +1/−1, `tests/angleright-tests.js` +1/−1, `tests/cogo-tests.js` +52/−4. Exact lines: `git show -U0 bd22833 -- index.html`. No `sw.js` change.
+  - **1. The same value typed again moved an adjusted point.** Point moved 5 ft by hand, 100 retyped as 100.00: it jumped 5 ft back. The screen compared text. It now compares values, directions included (0 and 360).
+    ```diff
+    -  const kept=k=>f[k]===was[k], ...
+    -  const azKept=()=>kept("az")&&(!quad||f._azDec===was._azDec);
+    +  const kept=k=>f[k]===was[k]||(k==="va"?parseDMS(f.va)===parseDMS(was.va):(parseFloat(f[k])||0)===(parseFloat(was[k])||0));
+    +  const azKept=()=>quad?f._azDec===was._azDec||sameDir(f._azDec,parseQuadrant(was.az)):f.az===was.az||sameDir(parseDMS(f.az),parseDMS(was.az));
+    ```
+  - **2. A two-face shot lost what was read.** HD 100 with a −0.1 prism opened as SD 115.3701 with no prism, and correcting it to 110 put the point 0.087 ft off. `_twoFaceParse` now returns the readings with their settings, and `_twoFaceReduce` averages those and uses `_shotCalc`. The mode, prism, PPM and scale factor are stored. If they changed between the faces, each distance is corrected first and that average is kept as before.
+  - **3. A two-face angle right lost its backsight.** Recompute ignored a moved backsight point (20 ft at #50: the point stayed, 17 ft off). It now stores `HzMode`, `BSAz`, `BSPt` and the average angle right as `InstReading`, as an ordinary shot does.
+  - **4. A chain did not turn when its setup had been moved by hand before it was occupied.** Setup 10 ft off, next shot 150 ft: Recompute left that shot 7.5 ft out and offered no rotation. An angle right shot recorded the direction of its backsight, so the turn is now that backsight's direction from the corrected point less the recorded one. This also makes the turn right when the backsight was not the previous station; the choice then reads "from the backsights on record". `_cascadeMove` takes a turn per shot. Without a recorded backsight it is the change of the leg, as before.
+  - **5. Found on the way, older than v4.8.45: a decimal point pressed twice cut the number short.** 100..25 was stored as 100, an HI of 5..2 as 5, a bearing of 45..30 as 45°. The shot, bearing and number keypads now ignore the second point.
+  - Also: "Z −0.000" reads "+0.000".
+  - **Tests, Node 22.24.0:** `node --check sw.js`, `node tests/app-smoke.js` and `git diff --check` passed. All 12 `tests/*-tests.js` passed **1,519/1,519** (COGO 353, the rest unchanged). 32 new checks are under "4.8.46". On v4.8.45 the COGO file gives 324 passed, 29 failed: **28 of the 32 new checks**, plus one older check that now reads a renamed internal field. The other 4 new checks guard behaviour that was already right. One angle right check also reads the renamed field (`hd` is now `dist`).
+  - **Independent.** 20,000 random jobs in each of four trials, against the same job taken right from the start and against own arithmetic: two-face corrected, Recompute after the station and the backsight both moved, a mixed chain from a hand-moved setup, and values typed again in another spelling. 0 off, worst 1e-8 ft. The same script on v4.8.45, 1,000 of each: 232, 244, 919 and 853 wrong. My v4.8.45 trial again: 5,000 jobs, 0 off. 3,000 CSV round trips: no false turn offered.
+  - **Chrome with touch, 412×915:** a two-face angle right shot taken with real key presses, decimal pressed twice, stored, then opened for correction. No page errors. **Not tested:** Android phone, instrument, Michael's own jobs.
+  - **ChatGPT, please compare:** your list also mentioned an `AvgAz` fallback, shot form number checks and false alert triggers. The app has no `AvgAz` field, and I found no false "Off its readings" in the trials. If you have a case for either, it is the thing to bring.
 
 - **2026-12-25, Claude, v4.8.45, one correction screen, released to main.** Michael asked what the correction form is for, got it explained, and wrote "Let's fix it now." That is his yes for this item: replacing Correct Shot and Re-enter Raw Reading with one tool. App and test commit `99472756d73a7268de06b211527623435f5d8a52`: `index.html` +265/−636, `tests/cogo-tests.js` +105/−479, `tests/README.md` +1/−1. Exact lines: `git show -U0 9947275 -- index.html`. No `sw.js` change. The notes commit after it changes only `HANDOFF.md`.
   - **What it does.** "Correct This Shot" (point list detail, and Edit on a tapped point) opens the ordinary shot screen with the readings as taken. Change one, see "Moves N … E … Z …" above the keypad, SAVE. With points shot from it: rotate and shift, shift, or this point only. One Undo.
