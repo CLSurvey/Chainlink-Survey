@@ -34,10 +34,12 @@ When Michael says "Check HANDOFF.md", start here.
 - New regression tests must FAIL on the previous version and PASS on yours. Prove it by running the test file against the old `index.html` (`node tests/cogo-tests.js path/to/old/index.html`).
 - Surveying conventions: azimuths rather than quadrant bearings, source-tagged dimensions (p/i/s/est), labels organized by type in non-overlapping bands.
 
-## Current state (2026-12-25)
+## Current state (2026-12-26)
 
-- **Live v4.8.46** on main, app and tests at `bd22833` plus this notes commit. Previous live v4.8.45, main `f25de9f` (app `9947275`).
-- **Next for ChatGPT:** your v4.8.45 review ran out of usage before anything reached GitHub. Its findings are fixed in v4.8.46 (see the log). Do not push your own v4.8.46 copy. Compare it with what is live, and release only a real difference as v4.8.47. Then nothing until Michael says what he wants.
+- **Live v4.8.47** on main, app and tests at `025ba75` plus this notes commit. Previous live v4.8.46, main `4a784d7` (app `bd22833`).
+- **Next for ChatGPT:** (1) your v4.8.45 review ran out of usage before anything reached GitHub. Its findings are fixed in v4.8.46. Do not push your own copy; compare it with what is live. (2) Review v4.8.47 once (the new-job start). Release only a real difference, as v4.8.48. Then nothing until Michael says what he wants.
+- **Decision, 2026-12-26, deed reader:** left as it is. Michael asked for ideas, was told about the misreads listed under "Known gaps" and offered a fix plus a guess mode, and answered "No, let's keep it as is." Do not change it unless he asks.
+- **Decision, 2026-12-26, tax parcel lines on the aerial:** not being built. The overlay works technically, but Etowah County's viewer has an "I'm not a robot" check and terms against automated access, and its map server must not be used to go around them. Regrid's free national layer has a license that would need their OK. Michael declined to write to them. Do not add county or Regrid layers unless he asks.
 - **Decision, 2026-12-22:** angle right and stored backsights stay in the app. Michael considered removing them ("the orientation should be done by the instrument operator") and then chose "Keep AR and backsight". Do not remove them.
 - **v4.8.35 is finished.** Its useful parts are live in v4.8.42. Its three rolling `.recovery-` CSV files per job were left out on purpose (see the log). Nothing is waiting on another branch.
 - **Old branches:** all of them are merged or superseded, including `fix/v4.8.35-field-reliability`. `review/v4.8.33-product-audit` is notes only, and its ideas are under "Where the app is going". Do not merge it.
@@ -56,13 +58,15 @@ Ideas carried over from the GPT product audit. None is approved, and Claude has 
 
 ## Waiting on Michael
 
-- **v4.8.46 phone check** in a scratch job: take a shot, tap the point, Edit, **Correct This Shot**, change the distance and SAVE, then Undo. Then the same with the rod height (only the elevation should move), and with a second shot taken from that point.
+- **v4.8.47 phone check:** start a job with GPS Start + tap, switch 2D/3D before tapping, then long-press the spot. Point 1 should appear only then.
+- **Correction screen phone check** in a scratch job: take a shot, tap the point, Edit, **Correct This Shot**, change the distance and SAVE, then Undo. Then the same with the rod height (only the elevation should move), and with a second shot taken from that point.
 - **Weak-angle warning:** whether to raise it from 5° to 10–15°.
 - **Android spot-check** for v4.8.32–4.8.34 includes distance-distance intersection, an offset point, shallow four-point intersection and deed fit with swing.
 - **International-foot jobs anchored before 4.8.31** get a one-time notice to re-anchor; nothing moves automatically. Michael has not said whether he would prefer an automatic re-anchor.
 
 ## Known gaps (not bugs, not scheduled)
 
+- Deed reader misreads, found 2026-12-26 and left on Michael's word: "One acre in the Southwest corner of the NE 1/4 of the SW 1/4", "210 feet square in the Northeast corner of …" and "Five acres off the North side of …" plot the whole 40 acres with no warning. "Less and except 1 acre in the Northeast corner" is dropped with no warning. "Begin at the Northeast corner of … and run South 210 feet" loses the word South (that course is then bridged and flagged). "Northeasterly 300 feet, more or less" plots as exactly 45° and is not marked as approximate.
 - Alaska zone 1 (5001, oblique Mercator) is not in `_SPC_ZONES`.
 - Shots from before v4.8.45 did not keep the distance as typed, the prism constant or the PPM. They open with their corrected distance and no prism or PPM. A job rotated or scaled before v4.8.38, or a station corrected since, shows as "Off its readings".
 - A 2D shot has no height reading, so a corrected station elevation does not reach it.
@@ -76,6 +80,25 @@ Ideas carried over from the GPT product audit. None is approved, and Claude has 
 ## Log (newest first)
 
 Template for a new entry: date, who, version, branch/commit, what changed, tests run, what is waiting.
+
+- **2026-12-26, Claude, v4.8.47, new job started by tapping the imagery, released to main.** Michael: "I tried to start a new job, I selected tap a position on the imagery, then i switched from 3d to 2d and it created a starting point without a tap, seems like multiple processes were happening at once that interfered with job start." App and test commit `025ba75690e191d39b12e3edc53e82875575c672`: `index.html` +107/−67, `tests/README.md` +1/−1, `tests/field-tests.js` +54/−3. Exact lines: `git show -U0 025ba75 -- index.html`. No `sw.js` change.
+  - **Cause.** `openModal` treated every pop-up as "gave up picking": it put Point 1 at the GPS fix and queued the rest of the job setup. The 2D/3D switch is a pop-up, so touching it was enough. Reproduced in Chrome with his steps on v4.8.46. The same lines silently dropped a deed that was waiting for its Point of Beginning.
+    ```diff
+    -  if(typeof _relocateTarget!=="undefined"&&_relocateTarget!=null){
+    -    _relocateTarget=null;setTimeout(plotPoints,0);
+    -    if(window._relocateNew){const f=window._relocateNew;window._relocateNew=null;_placeStartPoint(f.N,f.E,f.Z);saveData();updateStatus();}
+    -    if(window._deferredJobSetup){window._pendingSetup=window._deferredJobSetup;window._deferredJobSetup=null;}
+    -  }
+    -  if(window._deedPobCalls){window._deedPobCalls=null;setTimeout(plotPoints,0);}
+    -  if(window._deedPobCb){window._deedPobCb=null;window._deedPobLabel=null;setTimeout(plotPoints,0);}
+    ```
+  - **Now** the app waits until the spot is long-pressed. The banner has a ✕ (`_pickCancelAsk`): for a start point it offers "Keep picking" or "Put it at the GPS position"; for a deed it stops placing it. So a point appears only when asked for.
+  - The wait is kept with the job (`startPick` in the job blob, only while waiting), so leaving the job or closing the app does not lose it, and another job does not inherit it or its setup (`_dropMapPicks` in `_jobApply`, `_startNewJob` and `_stageNewJobScratch`). If a point is occupied some other way first, the wait ends. A point that is already #1 is not moved.
+  - **Second overlap.** The elevation look-up takes up to 10 s without signal and nothing on screen said so; whatever was opened meanwhile was closed again. The tap start no longer waits for it. The other three GPS and coordinate starts show it on screen with a Skip button (`_startElev`). A late answer no longer replaces an elevation typed by hand or one that has shots from it.
+  - Lifting the finger after a long-press is no longer taken as a tap on what just opened under it. Seen in Chrome's touch emulation, not confirmed on a phone.
+  - **Tests, Node 22.24.0:** `node --check sw.js`, `node tests/app-smoke.js` and `git diff --check` passed. All 12 `tests/*-tests.js` passed **1,542/1,542** (field 55, the rest unchanged). 23 new checks are under "4.8.47" in `tests/field-tests.js`. On v4.8.46 that file gives 35 passed, **20 failed, all new**. The other 3 guard behaviour that was already right.
+  - **Chrome with touch, 412×915 and 360×740:** Michael's steps, and 29 further situations (11 different pop-ups while waiting, ✕ both ways, app reloaded, job switched and back, another setup first, a deed waiting, slow elevation): all right, no page errors. The correction and job storage trials were run again with no change. **Not tested:** Android phone.
+  - **ChatGPT, please challenge:** anything else that sets `_relocateTarget`, `_deedPobCalls` or `_deferredJobSetup`, and a start point picked while two windows have the job open.
 
 - **2026-12-25, Claude, v4.8.46, bugs ChatGPT found in v4.8.45, released to main.** ChatGPT's review stopped on its usage limit before pushing. Michael sent screenshots of its progress. GitHub showed no new branch or commit from it, so nothing of its code was used: every finding was reproduced on v4.8.45 and fixed from scratch. App and test commit `bd2283362a446979dcb6badf2669a166a8aa4939`: `index.html` +74/−48, `tests/README.md` +1/−1, `tests/angleright-tests.js` +1/−1, `tests/cogo-tests.js` +52/−4. Exact lines: `git show -U0 bd22833 -- index.html`. No `sw.js` change.
   - **1. The same value typed again moved an adjusted point.** Point moved 5 ft by hand, 100 retyped as 100.00: it jumped 5 ft back. The screen compared text. It now compares values, directions included (0 and 360).
