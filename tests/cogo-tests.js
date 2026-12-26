@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.40 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.41 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -955,12 +955,12 @@ console.log('— 4.8.36: offsets on re-entry, vertical HD, ΔZ preview, Check Sh
   t('re-entry does not undo an azimuth set by Correct Shot', same(r.after,r.mid)&&near(r.mid[0],10000+100*Math.sin(Math.PI/18),1e-9), r);
   r=CORRECT({hz:'ar',ans:[['Corrected azimuth','280.0000']]},{az:'95.3000',offLat:'3'},'',REDO);
   t('… angle right: the reading follows too (100° from the 180° backsight)', same(r.after,r.mid)&&r.rec[0]==='100.0000', r);
-  r=REENTER({},{offLat:'3',offVert:'2'},'Object.assign(points.find(p=>p.Point===2),{TrueAz:"1°43\'06\\"",HorizDist:100.045,SlopeDist:100.045});');
+  r=REENTER({},{offLat:'3',offVert:'2'},'delete points.find(p=>p.Point===2).ShotAz;Object.assign(points.find(p=>p.Point===2),{TrueAz:"1°43\'06\\"",HorizDist:100.045,SlopeDist:100.045});');
   t('a record left by the old Correct Shot does not get its offset twice', same(r.after,r.before,1e-8), r);
 
-  r=REENTER({hz:'ar'},{az:'95.3000'},'Object.assign(points.find(p=>p.Point===2),{TrueAz:"280°00\'00\\"",Easting:10000+100*Math.sin(280*Math.PI/180),Northing:10000+100*Math.cos(280*Math.PI/180)});');
+  r=REENTER({hz:'ar'},{az:'95.3000'},'delete points.find(p=>p.Point===2).ShotAz;Object.assign(points.find(p=>p.Point===2),{TrueAz:"280°00\'00\\"",Easting:10000+100*Math.sin(280*Math.PI/180),Northing:10000+100*Math.cos(280*Math.PI/180)});');
   t('an angle-right shot corrected by the old Correct Shot stays where it was put', same(r.after,r.before,1e-8), r);
-  r=REENTER({hz:'ar'},{az:'95.3000'},'points[1].Easting=10007;points.find(p=>p.Point===2).BSAz=azimuth(points[0],points[1]);{const p=points.find(q=>q.Point===2),z=p.BSAz+95.5;p.TrueAz=toDMS(z);p.Easting=10000+100*Math.sin(z*Math.PI/180);p.Northing=10000+100*Math.cos(z*Math.PI/180);}'+KID.replace('10013','15013').replace('10120','15120'),CHAIN('/Rotate/'));
+  r=REENTER({hz:'ar'},{az:'95.3000'},'points[1].Easting=10007;points.find(p=>p.Point===2).BSAz=azimuth(points[0],points[1]);{const p=points.find(q=>q.Point===2),z=p.BSAz+95.5;delete p.ShotAz;p.TrueAz=toDMS(z);p.Easting=10000+100*Math.sin(z*Math.PI/180);p.Northing=10000+100*Math.cos(z*Math.PI/180);}'+KID.replace('10013','15013').replace('10120','15120'),CHAIN('/Rotate/'));
   t('a chain is not turned by the rounding of a backsight azimuth', same(r.kid,r.kid0,1e-8)&&same(r.after,r.before,1e-8), r);
 
   // ── A shot turned with its chain keeps its direction on re-entry ──
@@ -1169,7 +1169,7 @@ console.log('— 4.8.36: offsets on re-entry, vertical HD, ΔZ preview, Check Sh
   const TB=run38({hz:'ar'},{az:'90.0000'},`delete S.bsPt;S.bsAz=180;rot('270.0000');${SHOOT({pt:'3',az:'90.0000'})}return [r6(dist2D(p,points.find(z=>z.Point===3))),S.bsAz];`);
   t('typed backsight azimuth: the same angle after Rotate / Align hits the same point',TB.out&&TB.out[0]===0&&near(TB.out[1],270,1e-9),TB);
   t('… and undo puts the backsight azimuth back',u.out&&near(u.out[1],270,1e-9)&&u.out[2]===180,u);
-  u=run38({hz:'ar'},{az:'95.3000'},`const k=points.find(z=>z.Point===50);for(const z of points){const dE=z.Easting-10000,dN=z.Northing-10000;z.Easting=10000+dN;z.Northing=10000-dE;}
+  u=run38({hz:'ar'},{az:'95.3000'},`delete p.ShotAz;for(const z of points){const dE=z.Easting-10000,dN=z.Northing-10000;z.Easting=10000+dN;z.Northing=10000-dE;}
     const b=xyz(p);window.__ask=[];raw();const q=window.__ask[0];say(['Angle right','96.3000']);raw();return [q,r6(Math.hypot(p.Easting-b[0],p.Northing-b[1])),r6(p.BSAz)];`);
   t('a job turned by an older version: the angle right still holds',u.out&&/^Angle right .*was 95\.3000/.test(u.out[0])&&near(u.out[1],r6(200*Math.sin(Math.PI/360)),1e-5)&&near(u.out[2],270,1e-6),u);
   for(const lock of [true,false]){
@@ -1299,6 +1299,93 @@ console.log('— 4.8.36: offsets on re-entry, vertical HD, ΔZ preview, Check Sh
   u=run39({},{az:'40.0000',dist:'3000'},`const r=(40+10/3600+0.4/3600)*Math.PI/180;p.Easting=10000+3000*Math.sin(r);p.Northing=10000+3000*Math.cos(r);p.TrueAz='40°00\\'10"';delete p.ShotAz;
     say(['Horiz Dist','3010']);raw();return [Q()===undefined,p.Easting-(10000+3010*Math.sin(r)),p.Northing-(10000+3010*Math.cos(r))];`);
   t('whole-second azimuth from an older version: a new distance stays on the line of the point',u.out&&u.out[0]&&same(u.out.slice(1),[0,0],1e-8),u);
+
+  console.log('— 4.8.41: station edits, old rotations and the scale behind a correction —');
+  const typedBS='delete S.bsPt; delete p.BSPt; S.bsAz=180;';
+  const scaledOld='for(const q of points){q.Easting=10000+(q.Easting-10000)*.9996;q.Northing=10000+(q.Northing-10000)*.9996;}delete p.ShotAz;';
+  const scale41="say(['Scale factor','0.9996'],['Scale about','1']);cogoScale();say();";
+  for(const go of ['raw','correct']){
+    for(const bs of ['typed','point']){
+      u=run39({hz:'ar'},{az:'180.0000'},`${bs==='typed'?typedBS:''}S.Easting+=.2;
+        say(['[Tt]arget [Hh]eight','6']);${go}();const x=last();x.b[0].fn();
+        return [x.b[0].txt,x.rows.join('|'),p.BSAz,...xyz(p)];`);
+      t(go+' '+bs+' BS: sideways 0.2 ft, first choice and TH edit preserve BS and XY',u.out&&/^Leave it there/.test(u.out[0])&&/backsight/i.test(u.out[1])&&same(u.out.slice(2),[180,10000,10100,99]),u);
+
+      u=run39({hz:'ar'},{az:'180.0000',...off},`${bs==='typed'?typedBS:''}${OLDTURN}S.Northing+=4;S.Easting+=2;S.Elevation+=5;
+        say(['Job rotation','90.0000']);${go}();const ok=PICK(/^Use rotated readings/);say();raw();
+        return [ok,p.BSAz,p.InstReading,Q()===undefined,...xyz(p)];`);
+      t(go+' '+bs+' BS: known old turn plus corrected station uses both, keeps AR',u.out&&u.out[0]&&u.out[1]===270&&u.out[2]==='180.0000'&&u.out[3]&&same(u.out.slice(4),[10102,10001,107]),u);
+    }
+    u=run39({hz:'ar'},{az:'95.3000',...off},`${typedBS}${OLDTURN}const before=JSON.stringify(p);
+      ${go}();const ok=PICK(/^Job was rotated/),after=JSON.stringify(p),v=p.BSAz;undo();
+      const read=()=>JSON.stringify(points.find(q=>q.Point===2));const back=read()===before;redo();
+      const again=read()===after;raw(points.find(q=>q.Point===2));return [ok,v,back,again,Q()===undefined];`);
+    t(go+': confirming the old turn alone saves the shot direction once and supports Undo/Redo',u.out&&u.out[0]&&near(u.out[1],270,1e-9)&&u.out.slice(2).every(Boolean),u);
+
+    u=run39({},{az:'45',va:'80'},`${OLDTURN}north();const before=JSON.stringify(p);
+      say(['Job rotation','90.6000']);${go}();return [PICK(/^Use rotated readings/),before===JSON.stringify(p)];`);
+    t(go+': invalid old turn leaves the entire shot alone',u.out&&u.out[0]&&u.out[1]&&u.al.length===1,u);
+
+    u=run39({},{az:'45',va:'80'},`${OLDTURN}north();say(['Job rotation','90']);${go}();
+      return [PICK(/^Use rotated readings/),...xyz(p)];`);
+    const d80=100*Math.sin(80*Math.PI/180)*Math.SQRT1_2;
+    t(go+': old 90° turn then north 5 ft follows azimuth 135°, not 45°',u.out&&u.out[0]&&same(u.out.slice(1),[10000+d80,10005-d80,z80],1e-8),u);
+
+    for(const pre37 of [true,false]){
+      u=run39({csf:0.9999},{az:'45',va:'80',...off},`${scaledOld}${pre37?'delete p.ShotCSF;delete p.ShotInput;':''}
+        const b=xyz(p);say(['Old job scale','0.9996']);${go}();const ok=PICK(/^Apply old scale/);const c=xyz(p);say(['Slope Dist','110']);raw();
+        return [ok,b,c,p.ShotCSF,p.LatOffset,...xyz(p)];`);
+      const h=110*Math.sin(80*Math.PI/180)*.9999*.9996,l=3*.9996;
+      t(go+' in '+(pre37?'pre-.37':'.37')+': confirm old scale, then SD 110 uses both factors and scaled offset',u.out&&u.out[0]&&same(u.out[1],u.out[2],0)&&same(u.out.slice(3),[.9999*.9996,l,10000+(h+l)*Math.SQRT1_2,10000+(h-l)*Math.SQRT1_2,102+110*Math.cos(80*Math.PI/180)],1e-8),u);
+    }
+    for(const keep of ['hd','sd']){
+      u=run39({},north60,`${HALF}${scale41}${go}();const picked=${keep}();return [picked,p.ShotCSF,...saved(),p.Northing];`);
+      const h=keep==='hd'?90:100*rad60,s=h/rad60;
+      t(go+': disagree then scale, keep '+keep.toUpperCase()+' uses 0.9996',u.out&&u.out[0]&&same(u.out.slice(1),[.9996,h*.9996,s,100+s/2,10000+h*.9996],1e-8),u);
+    }
+  }
+  u=run39({},north60,`${HALF}${scale41}${scale41}combinedScaleFactor=1.01;
+    _jobFileAsNew=true;_parseCSV(_buildCSV(),'Conflict.csv');const q=points.find(z=>z.Point===2);
+    raw(q);const picked=sd();say(['Slope Dist','110']);raw(q);return [picked,q.HorizDist,q.SlopeDist,q.Elevation];`);
+  t('two scales, job CSF change and CSV while unresolved: SD still uses the original combined factor',u.out&&u.out[0]&&same(u.out.slice(1),[110*rad60*.9996**2,110,155],1e-8),u);
+  u=run39({}, {},`p.HorizDist=100.04;p.Northing=10100.04;delete p.ShotCSF;delete p.ShotInput;
+    ${scale41}raw();return [sd(),p.HorizDist];`);
+  t('a scale that nearly hides a previous disagreement must still ask',u.out&&u.out[0]&&near(u.out[1],99.96,1e-8),u);
+  u=run39({},{az:'45',va:'80'},`${scaledOld}say(['Old job scale','0.9996'],['Slope Dist','110']);raw();return [PICK(/^Apply old scale/),...xyz(p)];`);
+  const e110=110*Math.sin(80*Math.PI/180)*Math.SQRT1_2*.9996;
+  t('old scaled job: SD 110 entered during the repair gives E 10076.569',u.out&&u.out[0]&&same(u.out.slice(1),[10000+e110,10000+e110,100+110*Math.cos(80*Math.PI/180)],1e-8),u);
+
+  u=run39({}, {},`${SHOOT({pt:'3'})}
+    const q=points.find(z=>z.Point===3);q.HorizDist=99.96;q.Northing=10099.96;
+    delete q.ShotCSF;delete q.ShotInput;${scale41}raw(q);return [sd(),q.HorizDist];`);
+  t('the previous point in the scale loop cannot turn a distance conflict into a second scale',u.out&&u.out[0]&&near(u.out[1],99.96,1e-8),u);
+  for(const go of ['raw','correct']){
+    u=run39({hz:'ar'},{az:'180',va:'0',...off},`${typedBS}${OLDTURN}say(['[Vv]ertical angle','60']);
+      ${go}();return [PICK(/^Job was rotated/),p.BSAz,...xyz(p)];`);
+    t(go+': vertical old sight turned 90° retains right 3 when VA changes',u.out&&u.out[0]&&same(u.out.slice(1),[270,10000+100*rad60,9997,152],1e-8),u);
+    u=run39({hz:'ar'},{az:'180'},`${typedBS}${OLDTURN}S.Northing+=2;say(['Job rotation','-270']);${go}();
+      const ok=PICK(/^Use rotated readings/);_jobFileAsNew=true;_parseCSV(_buildCSV(),'Turn.csv');
+      const q=points.find(z=>z.Point===2);say(['Angle right','181']);raw(q);return [ok,q.BSAz,...xyz(q)];`);
+    t(go+': negative turn plus station correction, CSV and next AR use the same backsight',u.out&&u.out[0]&&same(u.out.slice(1),[270,10000+100*Math.cos(Math.PI/180),10002-100*Math.sin(Math.PI/180),100],1e-8),u);
+  }
+
+  for(const go of ['raw','correct']){
+    u=run39({hz:'ar'},{az:'180'},`${typedBS}S.Easting+=.2;${go}();const x=last();return [x.b.map(b=>b.txt),use(),p.BSAz,p.Easting];`);
+    t(go+': a new shot cannot have a pre-.38 job turn, no offer to change the BS',u.out&&!u.out[0].some(x=>/^Job was rotated|^Use rotated/.test(x))&&u.out[1]&&same(u.out.slice(2),[180,10000.2]),u);
+  }
+  u=run39({hz:'ar'},{az:'180'},`${typedBS}delete p.ShotAz;S.Easting+=.2;S.Northing+=100-Math.sqrt(100**2-.2**2);
+    say(['Target Height','6']);raw();const x=last();x.b[0].fn();return [x.b.map(b=>b.txt),p.BSAz,...xyz(p)];`);
+  t('old AR, exactly equal radii: the first choice leaves BS and XY alone, rotation stays available',u.out&&/^Leave/.test(u.out[0][0])&&u.out[0].some(x=>/^Job was rotated/.test(x))&&same(u.out.slice(1),[180,10000,10100,99]),u);
+
+  for(const factor of ['0.9996','1.01']){
+    u=run39({},{az:'45',dist:'3'},`${scaledOld}_jobFileAsNew=true;_parseCSV(_buildCSV(),'Short.csv');
+      const q=points.find(z=>z.Point===2),old=JSON.stringify(q);
+      say(['Old job scale','${factor}'],['Slope Dist','300']);raw(q);return [PICK(/^Apply old scale/),q.HorizDist,old===JSON.stringify(q)];`);
+    if(factor==='0.9996')t('3 ft old CSV shot: SD 300 uses the entered factor, never a rounded estimate',u.out&&u.out[0]&&near(u.out[1],299.88,1e-8),u);
+    else t('an old factor that does not fit is rejected before changing a record',u.out&&u.out[0]&&u.out[2]&&u.al.length===1,u);
+  }
+  u=run39({},{az:'45',va:'80'},`${OLDTURN}north();const old=JSON.stringify(p);raw();last().b[0].fn();return old===JSON.stringify(p);`);
+  t('possible old turn plus station move: first choice never undoes the turn',u.out===true,u);
 
   // Last: this one replaces openModal
   const pin=J(a,`(function(){${JOB()}const imgs=[],ends=[];let done=0;
