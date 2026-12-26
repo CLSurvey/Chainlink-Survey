@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.42">
+<meta name="application-name" content="ChainLink-v4.8.43">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.42</title>
+<title>ChainLink Survey v4.8.43</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.42";
+const APP_VERSION = "4.8.43";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -1759,7 +1759,7 @@ function _deedFigSerialize(f){
    when the job is opened. A record is only restored onto the exact job
    state it was written for. Very large jobs keep fewer steps on disk
    (_undoKeep) so the write stays quick; in memory it is still 20. */
-let _undoPersistTimer=null, _undoRestoring=false;
+let _undoPersistTimer=null, _undoRestoring=null;
 function _undoKey(id){ return "undo:"+id; }
 function _undoKeep(){ return Math.max(3,Math.min(MAX_SNAPSHOTS,Math.floor(40000/Math.max(1,points.length)))); }
 function _undoSig(){
@@ -1781,7 +1781,9 @@ function _undoPersistSoon(){
 function _undoPersistNow(){
   clearTimeout(_undoPersistTimer); _undoPersistTimer=null;
   const id=_activeJobId;
-  if(!id||!_jobRamLive||_jobPendingNew||_undoRestoring) return Promise.resolve();   // a job being created has no id of its own yet
+  if(!id||!_jobRamLive||_jobPendingNew) return Promise.resolve();
+  // A shot taken before the old history arrived still needs its own Undo saved.
+  if(_undoRestoring&&!_snapshots.length&&!_redoStack.length) return Promise.resolve();
   if(_jobStale()||_deedAdjust||_jobAdjust) return Promise.resolve();   // adjust mode has its own Cancel; saved again when it ends
   const k=_undoKeep(), snaps=_snapshots.slice(-k), redo=_redoStack.slice(-k);
   const rec={v:1,sig:_undoSig(),at:Date.now(),snaps,redo};
@@ -1790,19 +1792,21 @@ function _undoPersistNow(){
 function _undoDrop(id){ if(id) _undoStore(st=>st.delete(_undoKey(id))).catch(()=>{}); }
 function _undoRestore(id){
   if(!id) return Promise.resolve();
-  _undoRestoring=true;
+  const request={};
+  _undoRestoring=request;
   return _fsDb().then(db=>new Promise(res=>{
     const q=db.transaction("h","readonly").objectStore("h").get(_undoKey(id));
     q.onsuccess=()=>res(q.result||null); q.onerror=()=>res(null);
   })).then(rec=>{
-    _undoRestoring=false;
+    if(_undoRestoring!==request) return;   // a newer open, even of the same job
+    _undoRestoring=null;
     if(id!==_activeJobId||_snapshots.length||_redoStack.length){ _undoPersistSoon(); return; }
     if(!rec||rec.v!==1) return;
     if(rec.sig!==_undoSig()){ _undoDrop(id); return; }   // the job changed some other way — that history no longer fits
     _snapshots=Array.isArray(rec.snaps)?rec.snaps:[];
     _redoStack=Array.isArray(rec.redo)?rec.redo:[];
     _updateUndoBtn();
-  }).catch(()=>{ _undoRestoring=false; });
+  }).catch(()=>{ if(_undoRestoring===request) _undoRestoring=null; });
 }
 document.addEventListener("visibilitychange",()=>{ if(document.hidden&&_undoPersistTimer) _undoPersistNow(); });
 window.addEventListener("pagehide",()=>{ if(_undoPersistTimer) _undoPersistNow(); });
@@ -1934,7 +1938,7 @@ function enterApp() {
 
 /* ── JOB LIBRARY (4.7.16) ───────────────────────────────────────── */
 let _activeJobId  = null;   // id of the job currently in RAM / cl_activeJob
-let _jobRamLive   = false;  // RAM matches a stored job (do not commit splash defaults)
+let _jobRamLive   = false;  // real open job, even when the first save failed
 let _jobPendingNew= false;  // next saveData() creates a new library slot
 let _jobFileAsNew = false;  // Job Manager → Load File becomes its own job
 let _jobSaveOk    = true;
@@ -1945,10 +1949,16 @@ function _jobNewId(){
   while(_jobReadBlob(id));
   return id;
 }
-function _jobIndex(){
-  try{ const a=JSON.parse(_lsGet("cl_jobs")||"[]"); return Array.isArray(a)?a:[]; }
-  catch(e){ return []; }
+// An unreadable job list must never turn into a new, empty library on write.
+function _jobIndexForWrite(){
+  try{
+    const raw=localStorage.getItem("cl_jobs");
+    const rows=raw===null?[]:JSON.parse(raw);
+    if(Array.isArray(rows)) return rows;
+  }catch(e){}
+  return null;
 }
+function _jobIndex(){ return _jobIndexForWrite()||[]; }
 function _jobIndexSet(list){ return _lsSet("cl_jobs", JSON.stringify(list||[]))!==false; }
 function _jobBlobKey(id){ return "cl_job_"+id; }
 /* 4.8.25: TWO OPEN COPIES. Each copy of the app (installed app + a browser
@@ -1972,10 +1982,12 @@ function _jobStale(){
 // Save a complete copy before loading somebody else's revision. This must
 // never change the active job, its revision or its undo history.
 function _jobKeepConflict(local){
+  const rows=_jobIndexForWrite();
+  if(!rows) return null;
   const id=_jobNewId(), key=_jobBlobKey(id);
   const backup={...local,id,name:local.name+" (recovery "+id.slice(-6)+")"};
   if(!_lsSet(key,JSON.stringify(backup))) return null;
-  if(!_jobIndexSet([_jobSummaryFrom(backup),..._jobIndex()])){
+  if(!_jobIndexSet([_jobSummaryFrom(backup),...rows])){
     _lsRemove(key);
     return null;
   }
@@ -1985,7 +1997,18 @@ function _jobReloadFromStorage(why){
   if(!_jobStale()) return true;
   // A form can still reference the old station. Resolve it on save.
   if(why==="other"&&_modalStack.length) return false;
-  const blob=_jobReadBlob(_activeJobId), local=_jobCapture();
+  // A blocked read is not a deletion. Keep the current window intact.
+  let blob;
+  try{
+    const raw=localStorage.getItem(_jobBlobKey(_activeJobId));
+    blob=raw===null?null:JSON.parse(raw);
+    if(raw!==null&&(!blob||blob.id!==_activeJobId)) throw Error("Invalid job");
+  }catch(e){
+    _saveFailShow("blocked");
+    alert("Could not read this job. Your work is still on screen. Export a CSV before closing.");
+    return false;
+  }
+  const local=_jobCapture();
   let recovery=null;
   if(_jobImage(local)!==_jobBaseline){
     recovery=_jobKeepConflict(local);
@@ -2028,6 +2051,7 @@ function _jobReloadFromStorage(why){
   _jobApply(blob);
   const kept=[];
   if(mine.length){
+    _takeSnapshot("Merge shots from this window");
     const map={};
     let next=mine.concat(points).reduce((m,p)=>p.Point>m?p.Point:m,0)+1;
     mine.forEach(p=>{
@@ -2099,6 +2123,8 @@ function _jobWriteBlob(blob){
   let data;
   try{
     data=JSON.stringify(blob);
+    // Another window may have saved while this one copied a large job.
+    if(blob.id===_activeJobId&&_jobStale()) return false;
     localStorage.setItem(_jobBlobKey(blob.id),data);
     // Ours even if the job list or revision below cannot be written: the next save
     // must not take it for another window's work, or its shots for new ones.
@@ -2111,7 +2137,9 @@ function _jobWriteBlob(blob){
     try{ if(typeof _saveFailShow==="function") _saveFailShow("full"); }catch(x){}
     return false;
   }
-  const idx=_jobIndex().filter(j=>j.id!==blob.id);
+  const rows=_jobIndexForWrite();
+  if(!rows) return false;
+  const idx=rows.filter(j=>j.id!==blob.id);
   idx.push(_jobSummaryFrom(blob));
   idx.sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
   if(!_jobIndexSet(idx)) return false;
@@ -2259,8 +2287,8 @@ function _jobCommitActive(){
   if(!_jobRamLive || !_activeJobId) return true;
   if(_jobStale()) return _jobReloadFromStorage("switch");
   const blob=_jobCapture();
-  if(_jobImage(blob)!==_jobBaseline){
-    if(!_jobWriteBlob(blob)) return false;
+  if(!_jobSaveOk||_jobImage(blob)!==_jobBaseline){
+    if(!_jobWriteBlob(blob)) return _jobStale()&&_jobReloadFromStorage("switch");
     _jobSaveOk=true; _saveFailClear();
     _autoSaveToFile();
   }
@@ -2274,10 +2302,18 @@ function _jobLeaveOk(){
   return false;
 }
 function _jobPersistFromRam(){
-  const id=_jobPendingNew?_jobNewId():(_activeJobId||_jobNewId());
-  const blob=_jobCapture();
-  blob.id=id;
-  if(!_jobWriteBlob(blob)){
+  // Reserve the slot once, before the first write. A failed new job or CSV
+  // import must stay protected in RAM and must never retry under the old id.
+  if(_jobPendingNew||!_activeJobId){
+    _activeJobId=_jobNewId();
+    _jobPendingNew=false;
+    _jobRamLive=true;
+    _jobDiskSeen=_jobRevSeen=_jobBaseline=null;
+    _jobPtsSeen=new Set();
+    _undoRestoring=null;
+  }
+  if(!_jobWriteBlob(_jobCapture())){
+    if(_jobStale()) return false;
     if(_jobSaveOk){
       _jobSaveOk=false;
       try{ alert("Couldn't save this job — phone storage looks full. Export a CSV now so the work is not lost."); }catch(e){}
@@ -2285,7 +2321,6 @@ function _jobPersistFromRam(){
     try{ if(typeof _saveFailShow==="function") _saveFailShow(_saveFailKind||"full"); }catch(e){}
     return false;
   }
-  _jobPendingNew=false;
   _jobRamLive=true;
   _jobSaveOk=true;
   try{ _anchorBookMaybe(); }catch(e){}
@@ -2357,18 +2392,22 @@ function _jobDelete(id,after){
   // 4.8.14: only reached from All saved jobs → Delete permanently
   confirmDialog("Delete “"+safe+"” permanently? Its points, lines, deed and undo history are removed from this phone. The CSV copy in your save folder is not touched — load it again and its imagery anchor comes back. This cannot be undone.", yes=>{
     if(!yes){ if(after)after(); return; }
-    _lsRemove(_jobBlobKey(id)); _lsRemove(_jobRevKey(id)); _undoDrop(id); _jobUnhide(id);
-    _jobIndexSet(_jobIndex().filter(j=>j.id!==id));
+    const rows=_jobIndexForWrite();
+    if(!rows) return alert("Cannot read the job list. Nothing was deleted.");
+    try{ localStorage.removeItem(_jobBlobKey(id)); }
+    catch(e){ alert("Cannot remove this job. It is still on the list."); return; }
+    _lsRemove(_jobRevKey(id)); _undoDrop(id); _jobUnhide(id);
+    const remaining=rows.filter(j=>j.id!==id);
+    if(!_jobIndexSet(remaining)) alert("Job removed, but the saved list could not be updated.");
+    if(_lsGet("cl_activeJob")===id) _lsRemove("cl_activeJob");
     if(_activeJobId===id){
-      _activeJobId=null; _jobRamLive=false; _lsRemove("cl_activeJob");
-      const next=_jobIndex()[0];
-      if(next){
-        const blob=_jobReadBlob(next.id);
-        if(blob){ _jobApply(blob); _lsSet("cl_activeJob", next.id); }
-      } else {
-        _stageNewJobScratch();
-        _defaultState();
-      }
+      clearTimeout(_autoSaveTimer); _autoSaveTimer=null;
+      clearTimeout(_undoPersistTimer); _undoPersistTimer=null; _undoRestoring=null;
+      _snapshots=[]; _redoStack=[]; undoStack=[];
+      _activeJobId=null; _jobRamLive=false;
+      const blob=remaining.length&&_jobReadBlob(remaining[0].id);
+      if(blob){ _jobApply(blob); _lsSet("cl_activeJob",blob.id); }
+      else { _stageNewJobScratch(); _defaultState(); _updateUndoBtn(); }
     }
     _showJobScreen();
     if(after) after();
@@ -2377,7 +2416,7 @@ function _jobDelete(id,after){
 /* 4.8.14: every saved job, listed or not — the one place a job can be deleted */
 function _jobAllSaved(){
   openModal((modal,close)=>{
-    const idx=_jobIndex(), hid=_jobHiddenIds(), active=_lsGet("cl_activeJob")||_activeJobId;
+    const idx=_jobIndex(), hid=_jobHiddenIds(), active=_activeJobId||_lsGet("cl_activeJob");
     modal.innerHTML="<h2>🗂 All saved jobs</h2><p class='info'>Every job on this phone. Jobs taken off the Job Manager list are still here. Deleting is permanent.</p>";
     if(!idx.length){ const p=document.createElement("p");p.className="info";p.textContent="No saved jobs.";modal.appendChild(p); }
     idx.forEach(j=>{
@@ -2399,7 +2438,7 @@ function _jobAllSaved(){
 }
 function _jobAbortNew(){
   _jobPendingNew=false;
-  const id=_lsGet("cl_activeJob")||(_jobIndex()[0]||{}).id;
+  const id=_activeJobId||_lsGet("cl_activeJob")||(_jobIndex()[0]||{}).id;
   if(id){
     const blob=_jobReadBlob(id);
     if(blob){ _jobApply(blob); }
@@ -2433,7 +2472,11 @@ function _jobRenderList(){
   _jobMigrateFromLegacy();
   const all=_jobIndex(), hid=_jobHiddenIds();
   const idx=all.filter(j=>!hid.includes(j.id));
-  const active=_lsGet("cl_activeJob")||_activeJobId;
+  const active=_activeJobId||_lsGet("cl_activeJob");
+  // The active job may only be in memory. Keep a way back to it for export.
+  if(_jobRamLive&&active&&!idx.some(j=>j.id===active)&&!_jobSaveOk){
+    idx.unshift({..._jobSummaryFrom(_jobCapture()),unsaved:true});
+  }
   if(empty){
     empty.style.display=idx.length?"none":"block";
     empty.textContent=all.length
@@ -2446,7 +2489,7 @@ function _jobRenderList(){
     card.setAttribute("role","button");
     const rec=j.records?(" · "+j.records+" record"+(j.records===1?"":"s")):"";
     const badge=document.createElement("div"); badge.className="job-card-badge";
-    badge.textContent=j.id===active?"ACTIVE":"SAVED";
+    badge.textContent=j.unsaved?"UNSAVED":j.id===active?"ACTIVE":"SAVED";
     const nm=document.createElement("div"); nm.className="job-card-name";
     nm.textContent=j.name||"survey";
     const meta=document.createElement("div"); meta.className="job-card-meta";
@@ -2456,7 +2499,7 @@ function _jobRenderList(){
     const del=document.createElement("button"); del.type="button"; del.className="job-card-del";
     del.setAttribute("aria-label","Take off the list (the job stays saved)"); del.title="Take off the list — the job stays saved"; del.textContent="✕";
     del.onclick=ev=>{ ev.stopPropagation(); _jobHide(j.id); };
-    card.appendChild(badge); card.appendChild(nm); card.appendChild(meta); card.appendChild(del);
+    card.appendChild(badge); card.appendChild(nm); card.appendChild(meta); if(!j.unsaved) card.appendChild(del);
     card.onclick=()=>_jobOpen(j.id);
     host.appendChild(card);
   });
@@ -2492,11 +2535,11 @@ function _hideJobScreen(){
   document.getElementById("toolbar").style.display="grid";
 }
 function jobNew(){
-  if(!_jobLeaveOk()) return;   // loadData below reads the job back from storage
-  _undoPersistNow();           // … and its undo steps with it
+  if(!_jobLeaveOk()) return;
+  _undoPersistNow();
   // Hide job screen first so the alphaInput modal appears on top
   _hideJobScreen();
-  loadData(); // set up app shell so canvas is ready
+  if(!_jobRamLive) loadData(); // another window may have a different job open
   setTimeout(()=>{
     alphaInput("Job Name:","",jn=>{
       if(jn===null){ _showJobScreen(); return; } // cancelled — go back
@@ -2557,7 +2600,7 @@ function _startNewJob(jn,N,E,Z,deferSetup,noStart){
   if(deferSetup) window._deferredJobSetup=_setupChain;
   else _setupChain();
 }
-function jobLoad(){ if(!_jobLeaveOk()) return; _undoPersistNow(); _hideJobScreen(); setTimeout(()=>{loadData();loadFromFile(true);},200); }
+function jobLoad(){ if(!_jobLeaveOk()) return; _undoPersistNow(); _hideJobScreen(); setTimeout(()=>{if(!_jobRamLive) loadData();loadFromFile(true);},200); }
 function jobSettings(){ _hideJobScreen(); if(!_jobRamLive) loadData(); setTimeout(settingsMenu,300); }
 
 /* ── 3. PERSIST ────────────────────────────────────────────────── */
@@ -2639,6 +2682,7 @@ function saveData() {
   // Do not mirror the whole job into legacy cl_points/cl_deedPlot/etc on every shot
   // (that tripled storage and JSON work). Global UI prefs stay small keys.
   if(!_jobPersistFromRam()){
+    if(_jobStale()){ _jobReloadFromStorage("save"); return false; }
     updateStatus(); plotPoints();
     return null;   // still in memory with the SAVE FAILED banner up; false is only for a superseded edit
   }
@@ -2684,15 +2728,23 @@ function _autoSaveFlush(){
 }
 // 4.8.42: one write at a time, in order. Two at once could finish in the wrong
 // order and leave the older CSV in the folder.
-let _csvQueue=Promise.resolve();
+const _csvQueues=new Map();
 function _csvWriteCopy(dir,name,csv){
-  const task=_csvQueue.then(async()=>{
+  // A timeout cannot cancel close(). Keep the same file ordered until it
+  // settles, even on a slow drive. Other filenames can proceed independently.
+  const key=name.toLowerCase();
+  const write=async()=>{
     const w=await (await dir.getFileHandle(name,{create:true})).createWritable();
     try{ await w.write(csv); await w.close(); }
     catch(e){ try{ await w.abort(); }catch(_){} throw e; }
-  });
-  // A folder that never answers must not hold up the next copy for good
-  _csvQueue=Promise.race([task.catch(()=>{}),new Promise(r=>setTimeout(r,15000))]);
+  };
+  // Request immediately so another window cannot jump ahead of a queued copy.
+  if(navigator.locks?.request) return navigator.locks.request("chainlink-csv:"+key,write);
+  const previous=_csvQueues.get(key)||Promise.resolve();
+  const task=previous.then(write);
+  const done=task.catch(()=>{});
+  _csvQueues.set(key,done);
+  done.then(()=>{ if(_csvQueues.get(key)===done) _csvQueues.delete(key); });
   return task;
 }
 async function _autoSaveWrite(){
@@ -6779,7 +6831,6 @@ function _processShot(fields, is3D, ih, occ){
   _takeSnapshot("Shot Pt #"+ptNum);
   points.push(p);
   pointCounter = Math.max(pointCounter, ptNum+1);
-  undoStack.push(p); // legacy
   if(fields.line!=="none") plotConnections.push({from:occ.Point,to:ptNum,style:fields.line});
   recentShots.push({pt:ptNum,desc:fields.desc,hd:hd.toFixed(2)});
   if(saveData()===false) return; // no success/occupy action for a superseded shot
@@ -9370,12 +9421,32 @@ function _isArcPtsConn(c){
     return !!p&&p.Type==="COGO"&&/_(START|END|\d+)$/.test(String(p.Description||""));};
   return tag(c.from)&&tag(c.to);
 }
+// Solve relative to the first point. Squaring grid coordinates directly
+// loses precision, especially for shallow curves.
+function _circleThruThree(a,b,c){
+  const bx=b.Easting-a.Easting,by=b.Northing-a.Northing;
+  const cx=c.Easting-a.Easting,cy=c.Northing-a.Northing;
+  const D=2*(bx*cy-by*cx);
+  if(Math.abs(D)<1e-10) return null;
+  const ux=a.Easting+((bx*bx+by*by)*cy-(cx*cx+cy*cy)*by)/D;
+  const uy=a.Northing+((cx*cx+cy*cy)*bx-(bx*bx+by*by)*cx)/D;
+  return {ux,uy,R:Math.hypot(a.Easting-ux,a.Northing-uy)};
+}
 function _computePolyArea(poly,explicitCurves){
+  // The boundary closes implicitly. An extra copy of the starting point
+  // would split a curve in two if the user started partway round the arc.
+  if(poly.length>2&&poly[0].Point!=null&&poly[0].Point===poly[poly.length-1].Point&&
+     poly[0].Easting===poly[poly.length-1].Easting&&poly[0].Northing===poly[poly.length-1].Northing)
+    poly=poly.slice(0,-1);
   const n=poly.length;
   let S=0, perim=0, arcUsed=false, spiralUsed=false;
 
   // 1) Declared arcs/spirals — via the shared resolver
   const edgeArc=_resolvePolyEdges(poly,explicitCurves||[]);
+  // Keep the integral local for straight sides and generated arcs. Declared
+  // curves use the shared grid-coordinate integrals (including spirals).
+  const origin=n&&!edgeArc.some(Boolean)?poly[0]:null;
+  const x0=origin?origin.Easting:0, y0=origin?origin.Northing:0;
 
   // 2) Runs of generated arc points (consecutive dashed connections).
   //    Fit a circumcircle to the run and verify every run point lies on it
@@ -9388,31 +9459,30 @@ function _computePolyArea(poly,explicitCurves){
     return plotConnections.find(c=>c.style==="dashed"&&!c.type&&_isArcPtsConn(c)&&
       ((c.from===a&&c.to===b)||(c.from===b&&c.to===a)));
   }
-  let i=0, scanned=0;
-  while(i<n&&scanned<n){
-    if(edgeArc[i]||!findDashed(poly[i].Point,poly[(i+1)%n].Point)){i++;scanned++;continue;}
-    // Collect the consecutive dashed run starting at edge i
+  // Start after a gap so a run wrapping past the first point is fitted once.
+  const generated=poly.map((p,k)=>!edgeArc[k]&&!!findDashed(p.Point,poly[(k+1)%n].Point));
+  let i=(generated.indexOf(false)+1)%n, scanned=0;
+  while(scanned<n){
+    if(!generated[i]){ i=(i+1)%n; scanned++; continue; }
     const runIdx=[i];
     let j=i;
-    while(runIdx.length<n){
+    while(scanned+runIdx.length<n){
       const nxt=(j+1)%n;
-      if(edgeArc[nxt]||!findDashed(poly[nxt].Point,poly[(nxt+1)%n].Point))break;
+      if(!generated[nxt]) break;
       runIdx.push(nxt); j=nxt;
     }
     const runPts=runIdx.map(k=>poly[k]); runPts.push(poly[(j+1)%n]);
-    if(runPts.length>=3){
-      // The last vertex of a closed ring repeats the first. Select distinct
-      // thirds and solve relative to a to avoid cancellation at grid scale.
-      const ring=runIdx.length===n&&n>=3;
-      const a=runPts[0], b=runPts[ring?Math.floor(n/3):Math.floor(runPts.length/2)];
-      const c=runPts[ring?Math.floor(2*n/3):runPts.length-1];
-      const bx=b.Easting-a.Easting,by=b.Northing-a.Northing;
-      const cx=c.Easting-a.Easting,cy=c.Northing-a.Northing;
-      const D=2*(bx*cy-by*cx);
-      if(Math.abs(D)>1e-10){
-        const ux=a.Easting+((bx*bx+by*by)*cy-(cx*cx+cy*cy)*by)/D;
-        const uy=a.Northing+((cx*cx+cy*cy)*bx-(bx*bx+by*by)*cx)/D;
-        const R=Math.hypot(a.Easting-ux,a.Northing-uy);
+    const spans=runIdx.length;
+    if(spans>=2){
+      // Older rings stored a separate end point at the start coordinates.
+      // Typing the first point again also leaves a zero-length closing edge.
+      const a=runPts[0], end=runPts[spans];
+      const ring=spans>=3&&(spans===n||Math.hypot(a.Easting-end.Easting,a.Northing-end.Northing)<1e-8);
+      const b=runPts[ring?Math.floor(spans/3):Math.floor(runPts.length/2)];
+      const c=ring?runPts[Math.floor(2*spans/3)]:end;
+      const circle=_circleThruThree(a,b,c);
+      if(circle){
+        const {ux,uy,R}=circle;
         const tol=Math.max(0.02,R*1e-4);
         const onCircle=runPts.every(p=>Math.abs(Math.hypot(p.Easting-ux,p.Northing-uy)-R)<tol);
         if(onCircle){
@@ -9429,8 +9499,7 @@ function _computePolyArea(poly,explicitCurves){
       }
     }
     scanned+=runIdx.length;
-    i=j+1;
-    if(i>=n)break;
+    i=(j+1)%n;
   }
 
   // 3) Accumulate — Green's theorem for arc edges, shoelace for straight
@@ -9444,12 +9513,12 @@ function _computePolyArea(poly,explicitCurves){
     } else if(ea){
       arcUsed=true;
       // ∫(x dy − y dx) along arc, t: tA → tA+dt
-      S += ea.R*ea.cx*(Math.sin(ea.tB)-Math.sin(ea.tA))
-         - ea.R*ea.cy*(Math.cos(ea.tB)-Math.cos(ea.tA))
+      S += ea.R*(ea.cx-x0)*(Math.sin(ea.tB)-Math.sin(ea.tA))
+         - ea.R*(ea.cy-y0)*(Math.cos(ea.tB)-Math.cos(ea.tA))
          + ea.R*ea.R*ea.dt;
       perim += ea.R*Math.abs(ea.dt);
     } else {
-      S += p1.Easting*p2.Northing - p2.Easting*p1.Northing;
+      S += (p1.Easting-x0)*(p2.Northing-y0) - (p2.Easting-x0)*(p1.Northing-y0);
       perim += Math.hypot(p2.Easting-p1.Easting, p2.Northing-p1.Northing);
     }
   }
@@ -10907,11 +10976,9 @@ function _arc3PointCompute(pa,pb,pc,drawOnly){
   const ax=pa.Easting,ay=pa.Northing;
   const bx=pb.Easting,by=pb.Northing;
   const cx=pc.Easting,cy=pc.Northing;
-  const D=2*(ax*(by-cy)+bx*(cy-ay)+cx*(ay-by));
-  if(Math.abs(D)<1e-10)return alert("Points are collinear — no arc.");
-  const ux=((ax*ax+ay*ay)*(by-cy)+(bx*bx+by*by)*(cy-ay)+(cx*cx+cy*cy)*(ay-by))/D;
-  const uy=((ax*ax+ay*ay)*(cx-bx)+(bx*bx+by*by)*(ax-cx)+(cx*cx+cy*cy)*(bx-ax))/D;
-  const R=Math.hypot(ax-ux,ay-uy);
+  const circle=_circleThruThree(pa,pb,pc);
+  if(!circle)return alert("Points are collinear — no arc.");
+  const {ux,uy,R}=circle;
   const fakeCenter={Point:0,Easting:ux,Northing:uy,Elevation:((pa.Elevation||0)+(pc.Elevation||0))/2};
   const startBrg=((Math.atan2(ax-ux,ay-uy)*180/Math.PI)+360)%360;
   const endBrg  =((Math.atan2(cx-ux,cy-uy)*180/Math.PI)+360)%360;
@@ -11045,8 +11112,10 @@ function _generateArcPoints(center,R,startBrg,endBrg,dir,interval){
   if(!Number.isFinite(arcLen)||arcLen<=0||!Number.isFinite(interval)||interval<=0)
     return alert("Check radius, bearings and interval.");
   // Two spans define an open curve for Area. A ring needs three distinct points.
-  // A hair over a whole number of intervals is still that number.
-  const nIntervals=Math.max(full?3:2,Math.ceil(arcLen/interval-0.001));
+  // Ignore rounding at a whole interval, capped in job units. A relative
+  // tolerance alone allowed a 200.08 ft curve to use two 100.04 ft spans.
+  const slack=Math.min(0.00005,interval*0.001);
+  const nIntervals=Math.max(full?3:2,Math.ceil((arcLen-slack)/interval));
   const count=full?nIntervals:nIntervals+1;
   if(count>10000) return alert("More than 10,000 points. Increase the interval.");
   const dRad=sweep/nIntervals;

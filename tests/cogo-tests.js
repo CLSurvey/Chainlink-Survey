@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.42 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.43 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -1543,6 +1543,128 @@ console.log('— 4.8.36: offsets on re-entry, vertical HD, ΔZ preview, Check Sh
     })()`);
     t('job data changed before the revision stamp is protected',mid==="LAST,PARTIAL,RIGHT",mid);
   }
+  console.log('— 4.8.43: first saves, concurrent jobs, Undo, folder order and generated arcs —');
+  const setup43=`${start}
+    const make=name=>{if(_stageNewJob()!==false)_startNewJob(name,5000,5000,100)};
+    const fire=d=>_processShot({pt:String(pointCounter),desc:d,az:"45",dist:"100",line:"solid",offLat:"0",offVert:"0"},false,0,currentPoint);
+    const ids=()=>points.map(p=>p.Description).join(), rows=()=>_jobIndex().map(j=>_jobReadBlob(j.id));
+    const set=localStorage.setItem,fail=k=>{localStorage.setItem=(name,v)=>{if(name.startsWith(k))throw Error("full");set(name,v)}};
+    surveyMode="2D";hzMode="az";rapidShots=false;showResult=takeShot=_jobRenderList=()=>{};`;
+  const check43=s=>J(boot(),`(()=>{${setup43}return JSON.stringify((()=>{${s}})())})()`);
+  for(const op of ['_jobOpen(id)','jobSettings()','jobNew()','jobLoad()','_jobDelete(id)']){
+    const r=check43(`fail("cl_job_");make("B");fire("ONLY");confirmDialog=(m,cb)=>cb(true);
+      const later=setTimeout;loadFromFile=()=>{};setTimeout=(fn,ms)=>ms===200?fn():later(fn,ms);${op};setTimeout=later;
+      const held=ids();localStorage.setItem=set;saveData();undo();const u=ids();redo();
+      return [held,u,ids(),rows().filter(b=>b.name==="B"&&b.points[1]?.Description==="ONLY").length];`);
+    t('new job failed its very first save: '+op+' preserves the shot and its Undo/Redo',r?.join?.('|')==='Start,ONLY|Start|Start,ONLY|1',r);
+  }
+  for(const key of ["cl_jobs","cl_activeJob"]){
+    const r=check43(`fail("${key}");make("B");fire("ONCE");localStorage.setItem=set;saveData();
+      let count=0;for(let i=0;i<localStorage.length;i++)if(localStorage.key(i).startsWith("cl_job_"))count++;
+      return [count,rows().length,rows().filter(j=>j.name==="B"&&j.points.length===2).length];`);
+    t('first write interrupted on '+key+': retries use one slot and leave no unlisted jobs',r?.join?.()==='2,2,1',r);
+  }
+  const import43=check43(`fire("OLD");const csv=_buildCSV().replace("OLD","IMPORTED");
+    fail("cl_job_");_jobFileAsNew=true;_parseCSV(csv,"B.csv");fire("NEW");localStorage.setItem=set;_showJobScreen();
+    const b=_activeJobId;_jobOpen(id);const before=ids();_jobOpen(b);const after=ids();return [before,after,rows().length];`);
+  t('failed CSV first save then Job Manager never writes B into the original slot',import43?.join?.('|')==='Start,OLD|Start,IMPORTED,NEW|2',import43);
+  const read43=check43(`make("B");const read=localStorage.getItem;
+    localStorage.getItem=k=>{if(k==="cl_jobs")throw Error("unreadable");return read(k)};
+    fire("WAIT");localStorage.getItem=read;saveData();return [rows().length,ids()];`);
+  t('a temporary job-list read failure cannot erase the other saved jobs',read43?.join?.('|')==='2|Start,WAIT',read43);
+  const blocked43=check43(`const read=localStorage.getItem;
+    localStorage.getItem=k=>{if(k===_jobBlobKey(id))throw Error("unreadable");return read(k)};
+    fire("WAIT");localStorage.getItem=read;saveData();undo();const u=ids();redo();
+    return [_activeJobId===id,rows().length,u,ids()];`);
+  t('a blocked job read keeps the same job and Undo until the shot can be saved',blocked43?.join?.('|')==='true|1|Start|Start,WAIT',blocked43);
+  for(const op of ["jobNew()","jobLoad()","_stageNewJob();_jobAbortNew()"]){
+    const current=check43(`make("B");fire("MINE");const b=_activeJobId;
+      localStorage.setItem("cl_activeJob",id);loadFromFile=alphaInput=()=>{};
+      const later=setTimeout;setTimeout=(fn,ms)=>ms===200?fn():later(fn,ms);${op};setTimeout=later;
+      return [_activeJobId===b,ids()];`);
+    t('other window switched jobs: '+op+' keeps this window on B',current?.join?.('|')==='true|Start,MINE',current);
+  }
+  const del43=check43(`fire("first");fire("second");undo();confirmDialog=(m,cb)=>cb(true);_jobDelete(id);redo();undo();return [rows().length,_snapshots.length,_redoStack.length];`);
+  t('Undo and Redo cannot recreate a permanently deleted last job',del43?.join?.()==='0,0,0',del43);
+  const denied43=check43(`const remove=localStorage.removeItem;localStorage.removeItem=k=>{if(k===_jobBlobKey(id))throw Error("blocked");remove(k)};
+    confirmDialog=(m,cb)=>cb(true);_jobDelete(id);return [rows().length,_activeJobId===id];`);
+  t('failed delete leaves the job listed and active',denied43?.join?.()==='1,true',denied43);
+  const depth43=check43(`for(let i=1;i<=21;i++)fire("S"+i);for(let i=0;i<21;i++)undo();
+    return [ids(),plotConnections.length,undoStack.length,_redoStack.length];`);
+  t('after twenty Undos there is no extra stale shot undo',depth43?.join?.('|')==='Start,S1|1|0|20',depth43);
+  for(const late of [false,true]){
+    const a=boot(),b=boot();a.run(`(()=>{${setup43}window.fire43=fire})()`);
+    b.ctx.localStorage=a.ctx.localStorage;b.run('loadData();showResult=takeShot=()=>{};rapidShots=false;');
+    b.ctx.other43=()=>a.run('fire43("LEFT")');
+    const r=J(b,`(()=>{
+      if(${late}){const capture=_jobCapture;let once=true;
+        _jobCapture=()=>{const x=capture();if(once){once=false;other43()}return x};}
+      else other43();
+      _processShot({pt:"2",desc:"RIGHT",az:"90",dist:"100",line:"solid",offLat:"0",offVert:"0"},false,0,currentPoint);
+      const snap=()=>points.map(p=>p.Description).join()+"/"+plotConnections.length;
+      const both=snap();undo();const one=snap();redo();return JSON.stringify([both,one,snap()]);
+    })()`);
+    t('two windows: '+(late?'save during capture':'same point number')+' keeps both shots, Undo removes only mine, Redo restores it',
+      r?.join?.('|')==='Start,LEFT,RIGHT/2|Start,LEFT/1|Start,LEFT,RIGHT/2',r);
+  }
+  const restored43=await boot().run(`(async()=>{${setup43}
+    const history={},pending=[];
+    _undoStore=async fn=>fn({put:(v,k)=>history[k]=JSON.parse(JSON.stringify(v)),delete:k=>delete history[k]});
+    _fsDb=async()=>({transaction:()=>({objectStore:()=>({get:k=>{const q={result:history[k]};pending.push(q);return q}})})});
+    const settle=async()=>{for(let i=0;i<8;i++)await null;pending.splice(0).forEach(q=>q.onsuccess());for(let i=0;i<8;i++)await null};
+    fire("first");make("B");const b=_activeJobId;_jobOpen(id);fire("second");_jobOpen(b);await settle();
+    _jobOpen(id);await settle();undo();const u=ids();redo();return [u,ids()];
+  })()`);
+  t('rapid switch while Undo is still loading preserves the newest step',restored43.join('|')==='Start,first|Start,first,second',restored43);
+  const slow43=await boot().run(`(async()=>{
+    let release,began;const writes=[],gate=new Promise(r=>release=r),started=new Promise(r=>began=r);
+    const dir={getFileHandle:async()=>({createWritable:async()=>{let data;return {write:async v=>data=v,
+      close:async()=>{if(data==="old"){began();await gate}writes.push(data)}}}})};
+    const old=_csvWriteCopy(dir,"A.csv","old");await started;const fresh=_csvWriteCopy(dir,"A.csv","new");
+    // The compat sandbox caps each timeout at 5 ms, including the old 15-second queue timeout.
+    await new Promise(done=>setTimeout(done,16000));release();await Promise.all([old,fresh]);return writes.join();
+  })()`);
+  t('a stalled CSV close cannot land after a newer save when its timer expires',slow43==="old,new",slow43);
+  {
+    // Simulate the browser's shared FIFO lock and two independent local queues.
+    const a=boot(),b=boot(),writes=[];
+    let release,started,queue=Promise.resolve();
+    const gate=new Promise(r=>release=r),opening=new Promise(r=>started=r);
+    const locks={request:(key,fn)=>queue=queue.then(fn)};
+    const dir={getFileHandle:async()=>({createWritable:async()=>{let data;return {write:async v=>data=v,
+      close:async()=>{if(data==="1"){started();await gate}writes.push(data)}}}})};
+    for(const app of [a,b]){app.ctx.navigator.locks=locks;app.ctx.dir43=dir;}
+    const write=(app,v)=>app.run(`_csvWriteCopy(dir43,"Same.csv","${v}")`);
+    const first=write(a,1);await opening;
+    const second=write(a,2),last=write(b,3);
+    await new Promise(r=>setImmediate(r));release();await Promise.all([first,second,last]);
+    t('queued folder copies in two windows land in request order',writes.join()==='1,2,3',writes);
+  }
+  const arc43=body=>check43(`points=[];plotConnections=[];pointCounter=1;saveData=()=>true;
+    calculatorInput=(m,d,cb)=>cb(d);alphaInput=(m,d,cb)=>cb("ARC");const c={Easting:5000,Northing:5000};
+    const measure=p=>_computePolyArea(p,[]).area;
+    ${body}`);
+  const space43=arc43('_generateArcPoints(c,200.08*2/Math.PI,0,90,"cw",100);return points.length;');
+  t('200.08 ft arc: a 100 ft maximum requires three spans, not two of 100.04',space43===4,space43);
+  for(const dir of ['cw','ccw']){
+    const r=arc43(`_generateArcPoints(c,10,0,0,"${dir}",7);return measure([...points,points[0]]);`);
+    t(dir+' full circle with closing point number typed again has circle area',near(r,100*Math.PI,1e-6),r);
+    const old=arc43(`_generateArcPoints(c,10,0,0,"${dir}",7);points.push({...points[0],Point:10});plotConnections.at(-1).to=10;
+      return points.map((_,k)=>measure(points.slice(k).concat(points.slice(0,k))));`);
+    t(dir+' older circle with a separate closing point gives the same area from every start',Array.isArray(old)&&old.every(x=>near(x,100*Math.PI,1e-6)),old);
+    const segment=arc43(`_generateArcPoints(c,10,0,${dir==='cw'?90:270},"${dir}",7);
+      return points.map((_,k)=>measure(points.slice(k).concat(points.slice(0,k))));`);
+    const mid=arc43(`_generateArcPoints(c,10,0,${dir==='cw'?90:270},"${dir}",7);
+      return measure([...points.slice(1),points[0],points[1]]);`);
+    t(dir+' closing on a repeated point inside a quarter arc retains the segment',near(mid,25*Math.PI-50,1e-6),mid);
+    t(dir+' a quarter arc and its chord give the same area starting mid-curve',Array.isArray(segment)&&segment.every(x=>near(x,25*Math.PI-50,1e-6)),segment);
+  }
+  const grid43=arc43(`_generateArcPoints({Easting:1800000,Northing:3000000},10,20,92,"cw",3);return measure(points);`);
+  t('72° arc and its chord on a large grid retain segment area',near(grid43,50*(0.4*Math.PI-Math.sin(0.4*Math.PI)),1e-6),grid43);
+  const three43=arc43(`const a=[0,3,6].map(t=>({Easting:1800000+10*Math.sin(t*Math.PI/180),Northing:3000000+10*Math.cos(t*Math.PI/180)}));
+    let radius;_storeDrawArc=(c,r)=>{radius=r};_arc3PointCompute(...a,true);return radius;`);
+  t('three-point arc at grid coordinates retains the 10 ft radius over 6°',near(three43,10,1e-6),three43);
+
   console.log('— 4.8.25: the folder copy gets the last change before a job switch —');
   const a=boot();
   sr(a,`(function(){confirmDialog=function(m,cb){cb(false)};atmosphericSetup=function(){};_folderStep=function(){};
