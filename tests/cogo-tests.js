@@ -1,4 +1,4 @@
-// cogo-tests.js — regression checks for the 4.8.22–4.8.43 findings:
+// cogo-tests.js — regression checks for the 4.8.22–4.8.44 findings:
 // dashed boundary lines read as arcs in COGO Area, spiral samples left in the
 // old units, the grid CSF scaling elevation differences, the zenith angle
 // saved as decimal degrees by Re-enter Raw Reading, NaN intersections saved
@@ -46,7 +46,7 @@ console.log('— COGO Area: dashed boundary lines stay straight —');
   t('arc points saved before 4.8.22 (untagged) still integrate as the arc', near(l.area,half,0.01)&&l.arcUsed, l);
   const s=J(a,HALF(false,'Shot','FENCE'));
   t('the same shape as plain dashed shots is chords', !s.arcUsed&&s.area<half-100, s);
-  t('Generate Arc Points tags its lines', /style:"dashed",gen:"arcpts"\}/.test(html));
+  t('Generate Arc Points tags its lines', /style:"dashed",gen:"arcpts"[,}]/.test(html));
 }
 
 console.log('— Unit conversion carries the spiral samples —');
@@ -1664,6 +1664,35 @@ console.log('— 4.8.36: offsets on re-entry, vertical HD, ΔZ preview, Check Sh
   const three43=arc43(`const a=[0,3,6].map(t=>({Easting:1800000+10*Math.sin(t*Math.PI/180),Northing:3000000+10*Math.cos(t*Math.PI/180)}));
     let radius;_storeDrawArc=(c,r)=>{radius=r};_arc3PointCompute(...a,true);return radius;`);
   t('three-point arc at grid coordinates retains the 10 ft radius over 6°',near(three43,10,1e-6),three43);
+
+  console.log('— 4.8.44: curve areas by the points typed, a damaged job list, a slow save folder —');
+  for(const dir of ['cw','ccw']){
+    // PC and PT are set first and keep their own numbers; the curve is generated on top of them
+    const own=arc43(`const put=(n,b)=>points.push({Point:n,Easting:5000+100*Math.sin(b*Math.PI/180),Northing:5000+100*Math.cos(b*Math.PI/180),Elevation:0,Type:"Shot",Flag:""});
+      const end=${dir==='cw'?90:270};points.push({Point:1,Easting:5000,Northing:5000,Elevation:0,Type:"Control",Flag:""});put(2,0);put(3,end);pointCounter=4;
+      _generateArcPoints(c,100,0,end,"${dir}",50);const g=points.slice(3),P=n=>points.find(p=>p.Point===n);
+      const ring=[P(1),P(2),...g.slice(1,-1),P(3)];const a=_computePolyArea(ring,[]);return [a.area,a.perimeter,measure(ring.slice(2).concat(ring.slice(0,2)).reverse())];`);
+    t(dir+' curve between a set PC and PT: their own numbers give the curve area, from any start and either way',Array.isArray(own)&&near(own[0],2500*Math.PI,1e-6)&&near(own[1],200+50*Math.PI,1e-6)&&near(own[2],2500*Math.PI,1e-6),own);
+    // R 100 for 60°, then R 200 for 30° from the same tangent
+    const two=arc43(`const s=${dir==='cw'?1:-1},r=Math.PI/180,m=x=>((x%360)+360)%360;_generateArcPoints(c,100,0,m(60*s),"${dir}",30);
+      const c2={Easting:5000-100*Math.sin(60*s*r),Northing:5000-100*Math.cos(60*s*r)};const n=points.length;_generateArcPoints(c2,200,m(60*s),m(90*s),"${dir}",30);
+      const all=[{Point:900,Easting:5000,Northing:5000},...points];return [measure(all),measure(all.filter((p,i)=>i!==n+1)),measure(all.filter((p,i)=>i!==n))];`);
+    const tri=Math.abs((()=>{const r=Math.PI/180,p=[0,0],q=[-100*Math.sin(60*r)+200,-100*Math.cos(60*r)],e=[100*Math.sin(60*r),100*Math.cos(60*r)];return (e[0]*q[1]-q[0]*e[1])/2;})());
+    const want=100*100*(Math.PI/3)/2+tri+200*200*(Math.PI/6-Math.sin(Math.PI/6))/2;
+    t(dir+' compound curve: same area with both numbers at the PCC, or either one',Array.isArray(two)&&two.every(x=>near(x,want,1e-6)),{two,want});
+  }
+  const list44=check43(`make("Second");const n=_jobIndex().length;localStorage.setItem("cl_jobs",'[{"id":"brok');let told="";alert=m=>{told=m};
+    points[0].Description="AFTER";const ok=saveData();return {n,now:_jobIndex().length,ok,told,names:_jobIndex().map(j=>j.name).sort().join()};`);
+  t('a damaged job list is rebuilt from the saved jobs, and saving works',list44.n===2&&list44.now===2&&list44.ok===true&&list44.told==="",list44);
+  const slow44=await boot().run(`(async()=>{${setup43}
+    let open=null,said="";const wrote=[];_folderBanner=m=>{said=m};
+    _dirHandle={name:"Drive",getFileHandle:async()=>({createWritable:async()=>{let d;return {write:async v=>{d=v},close:()=>new Promise(r=>{open=()=>{wrote.push(d.match(/N\\d+/)[0]);open=null;r()}}),abort:async()=>{}}}})};
+    const all=[];for(let k=1;k<=9;k++){points[0].Description="N"+k;all.push(_autoSaveWrite());for(let j=0;j<30;j++)await null;}
+    await new Promise(r=>setTimeout(r,20));const waiting=said;
+    for(let k=0;k<400&&wrote.length<9;k++){if(open)open();await null;}
+    await Promise.all(all);_dirHandle=null;return {wrote:wrote.join(),waiting};})()`);
+  t('slow folder: the copy in hand finishes, then only the newest one is written',slow44.wrote==='N1,N9',slow44);
+  t('a folder that does not answer is reported',/not answering/.test(slow44.waiting),slow44);
 
   console.log('— 4.8.25: the folder copy gets the last change before a job switch —');
   const a=boot();

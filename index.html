@@ -6,13 +6,13 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="application-name" content="ChainLink-v4.8.43">
+<meta name="application-name" content="ChainLink-v4.8.44">
 <meta name="theme-color" content="#0a0905">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ChainLink">
-<title>ChainLink Survey v4.8.43</title>
+<title>ChainLink Survey v4.8.44</title>
 <!-- 4.7.29: search and link-preview metadata (the app had none) -->
 <meta name="description" content="Free total station data collector and COGO app for your phone. Record shots, stake out, and plot deeds on aerial imagery. Works offline, no account.">
 <meta name="robots" content="index,follow">
@@ -1456,7 +1456,7 @@ html.light-mode .job-all-row{background:rgba(0,0,0,.03)}
 ════════════════════════════════════════════════════════════════ */
 
 /* ── VERSION GUARD ─────────────────────────────────────────────── */
-const APP_VERSION = "4.8.43";
+const APP_VERSION = "4.8.44";
 
 /* ── PRO ENTITLEMENT ───────────────────────────────────────────────
  * Single switch controlling access to Pro features. Currently forced
@@ -1950,13 +1950,21 @@ function _jobNewId(){
   return id;
 }
 // An unreadable job list must never turn into a new, empty library on write.
+// 4.8.44: a damaged one is rebuilt from the jobs themselves. Refusing it for good
+// hid every job and failed every save.
 function _jobIndexForWrite(){
+  let raw;
+  try{ raw=localStorage.getItem("cl_jobs"); }catch(e){ return null; }
+  if(raw===null) return [];
+  try{ const rows=JSON.parse(raw); if(Array.isArray(rows)) return rows; }catch(e){}
   try{
-    const raw=localStorage.getItem("cl_jobs");
-    const rows=raw===null?[]:JSON.parse(raw);
-    if(Array.isArray(rows)) return rows;
-  }catch(e){}
-  return null;
+    const rows=[];
+    for(let i=0;i<localStorage.length;i++){
+      const k=localStorage.key(i)||"", blob=k.startsWith("cl_job_")&&_jobReadBlob(k.slice(7));
+      if(blob) rows.push(_jobSummaryFrom(blob));
+    }
+    return rows.sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
+  }catch(e){ return null; }
 }
 function _jobIndex(){ return _jobIndexForWrite()||[]; }
 function _jobIndexSet(list){ return _lsSet("cl_jobs", JSON.stringify(list||[]))!==false; }
@@ -2728,14 +2736,19 @@ function _autoSaveFlush(){
 }
 // 4.8.42: one write at a time, in order. Two at once could finish in the wrong
 // order and leave the older CSV in the folder.
-const _csvQueues=new Map();
+const _csvQueues=new Map(), _csvLatest=new Map();
 function _csvWriteCopy(dir,name,csv){
   // A timeout cannot cancel close(). Keep the same file ordered until it
   // settles, even on a slow drive. Other filenames can proceed independently.
   const key=name.toLowerCase();
+  // 4.8.44: a copy still waiting is dropped when a newer one arrives. On a slow
+  // folder they piled up and the file fell further behind with every shot.
+  const waiting=_csvLatest.get(key); if(waiting) waiting.csv=null;
+  const mine={csv}; _csvLatest.set(key,mine);
   const write=async()=>{
+    const data=mine.csv; if(data===null) return;
     const w=await (await dir.getFileHandle(name,{create:true})).createWritable();
-    try{ await w.write(csv); await w.close(); }
+    try{ await w.write(data); await w.close(); }
     catch(e){ try{ await w.abort(); }catch(_){} throw e; }
   };
   // Request immediately so another window cannot jump ahead of a queued copy.
@@ -2751,6 +2764,8 @@ async function _autoSaveWrite(){
   _autoSaveTimer=null;
   const dir=_dirHandle;
   if(!dir||_jobStale()||!_jobRamLive||_jobPendingNew) return;
+  let late=false;
+  const slow=setTimeout(()=>{ late=true; _folderBanner("“"+dir.name+"” is not answering, so the CSV copy is behind. The job is still saved on this phone."); },15000);
   try{
     // The folder, name and data are all taken before any await, so a job switch cannot mix them
     await _csvWriteCopy(dir,_csvCopyName(),_buildCSV());
@@ -2760,7 +2775,11 @@ async function _autoSaveWrite(){
   }catch(e){
     if(_dirHandle!==dir) return;
     if(e&&e.name==="NotAllowedError"){ _dirSaved=dir; _dirHandle=null; }
+    late=false;
     _folderBanner("Couldn't write the CSV copy to “"+dir.name+"” — tap Resume");
+  }finally{
+    clearTimeout(slow);
+    if(late) _folderBannerHide();
   }
 }
 
@@ -9455,20 +9474,28 @@ function _computePolyArea(poly,explicitCurves){
   // 4.8.22: only Generate Arc Points runs. Any dashed line used to count, so
   // two dashed boundary sides (shot-form Dash, DXF HIDDEN layer) were fitted
   // as an arc — three points always lie on a circle — and the area grew.
-  function findDashed(a,b){
-    return plotConnections.find(c=>c.style==="dashed"&&!c.type&&_isArcPtsConn(c)&&
-      ((c.from===a&&c.to===b)||(c.from===b&&c.to===a)));
-  }
-  // Start after a gap so a run wrapping past the first point is fitted once.
-  const generated=poly.map((p,k)=>!edgeArc[k]&&!!findDashed(p.Point,poly[(k+1)%n].Point));
-  let i=(generated.indexOf(false)+1)%n, scanned=0;
+  // 4.8.44: matched by position, not point number. The set PC and PT, or the end of
+  // the curve before, sit on the generated end points under numbers of their own;
+  // typed in the boundary they turned the first and last spans into straight chords.
+  const byNum=new Map(points.map(p=>[p.Point,p]));
+  const spansOf=plotConnections.filter(c=>c.style==="dashed"&&!c.type&&_isArcPtsConn(c))
+    .map(c=>({a:byNum.get(c.from),b:byNum.get(c.to),arc:c.arc})).filter(c=>c.a&&c.b);
+  const at=(p,q)=>Math.abs(p.Easting-q.Easting)<0.02&&Math.abs(p.Northing-q.Northing)<0.02;
+  const generated=poly.map((p,k)=>{
+    const q=poly[(k+1)%n];
+    return !edgeArc[k]&&!at(p,q)&&spansOf.find(c=>(at(c.a,p)&&at(c.b,q))||(at(c.a,q)&&at(c.b,p)))||false;
+  });
+  // A run ends where the curve does, so two curves that meet are fitted one at a time.
+  const starts=k=>{ const h=generated[(k+n-1)%n]; return !h||h.arc!==generated[k].arc; };
+  // Start at the beginning of a run so one wrapping past the first point is fitted once.
+  let i=Math.max(0,generated.findIndex((g,k)=>g&&starts(k))), scanned=0;
   while(scanned<n){
     if(!generated[i]){ i=(i+1)%n; scanned++; continue; }
     const runIdx=[i];
     let j=i;
     while(scanned+runIdx.length<n){
       const nxt=(j+1)%n;
-      if(!generated[nxt]) break;
+      if(!generated[nxt]||starts(nxt)) break;
       runIdx.push(nxt); j=nxt;
     }
     const runPts=runIdx.map(k=>poly[k]); runPts.push(poly[(j+1)%n]);
@@ -11152,7 +11179,7 @@ function _generateArcPoints(center,R,startBrg,endBrg,dir,interval){
       // Close a full ring by reference, without storing another start point.
       for(let i=0;i<nIntervals;i++){
         // 4.8.22: tagged, so COGO Area treats only these dashed runs as a curve
-        plotConnections.push({from:newPts[i].Point,to:newPts[(i+1)%count].Point,style:"dashed",gen:"arcpts"});
+        plotConnections.push({from:newPts[i].Point,to:newPts[(i+1)%count].Point,style:"dashed",gen:"arcpts",arc:newPts[0].Point});
       }
       if(saveData()===false) return;
       showResult("✓ Arc Generated",[
